@@ -1,0 +1,19 @@
+# Local Android SDK and signing secrets
+local.properties
+app/release.keystore
+app/*.jks
+
+# Gradle and Android build outputs
+.gradle/
+**/build/
+/.tmp/
+/caches/
+/daemon/
+/native/
+/wrapper/
+/kotlin-profile/
+/.kotlin/errors/
+
+# IDE files
+.idea/
+*.iml

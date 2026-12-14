@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Change the app name here. Manifest and Home header read this resource. -->
+    <string name="app_name">Kram</string>
+
+    <!-- Change icon targets here to switch the complete launcher icon package. -->
+    <item name="app_icon_background" type="drawable">@drawable/taskora_background</item>
+    <item name="app_icon_foreground" type="drawable">@drawable/taskora_foreground</item>
+    <item name="app_icon_monochrome" type="drawable">@drawable/taskora_monochrome</item>
+</resources>
