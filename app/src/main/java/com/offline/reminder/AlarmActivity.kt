@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.offline.reminder.data.ReminderDatabase
 import com.offline.reminder.data.ReminderEntity
+import com.offline.reminder.security.AppLockManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,10 +81,11 @@ class AlarmActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         reminderId = intent.getLongExtra("reminder_id", -1)
         val id = reminderId
-        alarmTitle = intent.getStringExtra("title") ?: "Reminder"
-        alarmDescription = intent.getStringExtra("description") ?: ""
+        val hideReminderDetails = AppLockManager.isEnabled(this)
+        alarmTitle = if (hideReminderDetails) "Reminder" else intent.getStringExtra("title") ?: "Reminder"
+        alarmDescription = if (hideReminderDetails) "" else intent.getStringExtra("description") ?: ""
         val dueAt = intent.getLongExtra("due_at", -1L).takeIf { it > 0L }
-        val priority = intent.getStringExtra("priority") ?: "DEFAULT"
+        val priority = if (hideReminderDetails) "DEFAULT" else intent.getStringExtra("priority") ?: "DEFAULT"
         val defaultSnoozeMinutes = intent.getIntExtra("snooze_minutes", 10).coerceIn(1, 525600)
         val snoozeCount = intent.getIntExtra("snooze_count", 0)
         val snoozeLimit = getSharedPreferences("reminder_settings", MODE_PRIVATE)
@@ -110,9 +112,14 @@ class AlarmActivity : ComponentActivity() {
                         finish()
                     } else {
                         val ids = if (ringingIds.isEmpty()) listOf(id) else ringingIds
-                        activeReminders = withContext(Dispatchers.IO) {
+                        val loadedReminders = withContext(Dispatchers.IO) {
                             val dao = ReminderDatabase.get(this@AlarmActivity).reminderDao()
                             ids.mapNotNull { dao.getById(it) }.filter { !it.completed }
+                        }
+                        activeReminders = if (hideReminderDetails) {
+                            loadedReminders.map { it.copy(title = "Reminder", description = "", dueAt = null, priority = "DEFAULT") }
+                        } else {
+                            loadedReminders
                         }
                         initialLoadComplete = true
                     }
@@ -134,7 +141,7 @@ class AlarmActivity : ComponentActivity() {
                             alarmDescription,
                             priority,
                             alarmType,
-                            dueAt,
+                            if (hideReminderDetails) null else dueAt,
                             reminder,
                             reminder?.snoozeCount ?: snoozeCount,
                             snoozeLimit,

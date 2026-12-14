@@ -14,6 +14,21 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders WHERE active = 1 AND dismissed = 0 ORDER BY scheduledAt ASC")
     suspend fun getActive(): List<ReminderEntity>
 
+    @Query("SELECT * FROM reminders ORDER BY scheduledAt ASC")
+    suspend fun getAllSnapshot(): List<ReminderEntity>
+
+    @Query("DELETE FROM reminders")
+    suspend fun deleteAll()
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(reminders: List<ReminderEntity>)
+
+    @Transaction
+    suspend fun replaceAll(reminders: List<ReminderEntity>) {
+        deleteAll()
+        if (reminders.isNotEmpty()) insertAll(reminders)
+    }
+
     @Query("SELECT * FROM reminders WHERE (:query = '' OR title LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%') AND (:completedOnly = 0 OR completed = :completed) AND scheduledAt BETWEEN :from AND :to ORDER BY scheduledAt DESC")
     fun search(query: String, completedOnly: Int, completed: Boolean, from: Long, to: Long): Flow<List<ReminderEntity>>
 

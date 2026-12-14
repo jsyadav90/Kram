@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import com.offline.reminder.data.ReminderDatabase
+import com.offline.reminder.security.AppLockManager
 import kotlinx.coroutines.*
 
 class ReminderReceiver : BroadcastReceiver() {
@@ -121,10 +122,11 @@ class ReminderReceiver : BroadcastReceiver() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
                 val isLoudAlarm = reminder.alarmType == "LOUD_ALARM"
+                val hideReminderDetails = AppLockManager.isEnabled(context)
                 val notificationBuilder = NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                    .setContentTitle(reminder.title)
-                    .setContentText(reminder.description.ifBlank { "Reminder is due" })
+                    .setContentTitle(if (hideReminderDetails) "Kram" else reminder.title)
+                    .setContentText(if (hideReminderDetails) "Reminder is due" else reminder.description.ifBlank { "Reminder is due" })
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setOnlyAlertOnce(true)
                     .setContentIntent(openPending)
@@ -135,6 +137,17 @@ class ReminderReceiver : BroadcastReceiver() {
                     .addAction(android.R.drawable.ic_media_pause, "Snooze", snoozePending)
                     .addAction(android.R.drawable.ic_delete, "Stop", stopPending)
 
+                if (hideReminderDetails) {
+                    notificationBuilder
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        .setPublicVersion(
+                            NotificationCompat.Builder(context, channelId)
+                                .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                                .setContentTitle("Kram")
+                                .setContentText("Reminder is due")
+                                .build()
+                        )
+                }
                 val notification = notificationBuilder.build()
 
                 if (!isLoudAlarm && reminder.notificationEnabled && preferences.getBoolean("notifications_enabled", true)) {

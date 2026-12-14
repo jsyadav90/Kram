@@ -3,7 +3,9 @@ package com.offline.reminder.data
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
+@Serializable
 @Entity(
     tableName = "reminders",
     indices = [Index("scheduledAt"), Index("completed"), Index("active")]

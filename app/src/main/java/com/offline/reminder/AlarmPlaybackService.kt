@@ -16,6 +16,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.offline.reminder.security.AppLockManager
 
 class AlarmPlaybackService : Service() {
     private data class ActiveAlarm(
@@ -194,10 +195,14 @@ class AlarmPlaybackService : Service() {
             Intent(alarmScreenIntent),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val hideReminderDetails = AppLockManager.isEnabled(this)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(if (alarms.size == 1) first.title else "${alarms.size} reminders are ringing")
-            .setContentText(alarms.joinToString { it.title })
+            .setContentTitle(
+                if (hideReminderDetails) "Kram"
+                else if (alarms.size == 1) first.title else "${alarms.size} reminders are ringing"
+            )
+            .setContentText(if (hideReminderDetails) "Reminder is due" else alarms.joinToString { it.title })
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -207,6 +212,18 @@ class AlarmPlaybackService : Service() {
                     it.setFullScreenIntent(fullScreenPending, true)
                 }
             }
+
+        if (hideReminderDetails) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat.Builder(this, CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                        .setContentTitle("Kram")
+                        .setContentText("Reminder is due")
+                        .build()
+                )
+        }
 
         if (alarms.size == 1) {
             val onlyAlarm = first

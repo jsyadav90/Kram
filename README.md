@@ -1,6 +1,6 @@
 # Offline Reminder
 
-A fully local Android reminder application built with Kotlin, Jetpack Compose, Room, AlarmManager, notifications, and local preferences.
+A local-first Android reminder application built with Kotlin, Jetpack Compose, Room, AlarmManager, notifications, and local preferences. Optional encrypted Google Drive backup is available when configured and explicitly connected.
 
 ## Build requirements
 
@@ -21,13 +21,21 @@ $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
 .\gradlew.bat testDebugUnitTest
 ```
 
-Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
+APK packaging targets ARM64 (`arm64-v8a`) only.
 
-Release APK: `app/build/outputs/apk/release/app-release-unsigned.apk` unless signing is configured.
+Debug APK: `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
 
-## Privacy
+Release APK: `app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk` unless signing is configured.
 
-This app declares no Internet or network-state permission and uses no network SDK, analytics, advertisements, cloud storage, or remote assets.
+## Privacy and encrypted backups
+
+Reminders remain on-device unless the user sets up and runs a backup. Backup archives are compressed and encrypted on-device with AES-GCM before being uploaded to the app's hidden Google Drive `appDataFolder`; Google receives encrypted archive contents and key-wrapping metadata, not a plaintext copy of reminders. A separate backup passphrase or its recovery code is required to restore on another device. Losing both makes those backups unrecoverable. The app does not have a server-side recovery mechanism.
+
+App Lock uses a local verifier protected by Android Keystore. Local security-question verifiers for same-device passphrase reset are encrypted by Android Keystore and are not included in cloud backups. App Lock also hides reminder details in notifications and the alarm screen.
+
+After encrypted backup setup, a weekly recovery-details reminder is enabled by default and can be disabled in Backup & Restore settings. The notification does not contain the passphrase or recovery code.
+
+The app requires Internet access for the optional Drive feature. Drive backup requires an Android OAuth client registered in Google Cloud for the app's application ID and signing-certificate SHA-1 fingerprint. Without that configuration, local reminder and alarm features continue to work, but Google authorization and live backup cannot be verified.
 
 ## Reminder behavior
 
