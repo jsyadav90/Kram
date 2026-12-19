@@ -96,7 +96,6 @@ class AlarmActivity : ComponentActivity() {
         val preferences = getSharedPreferences("reminder_settings", MODE_PRIVATE)
         AppPreferencesState.darkMode.value = preferences.getBoolean("dark", false)
         AppPreferencesState.use24Hour.value = preferences.getBoolean("24h", false)
-        AppPreferencesState.fontScale.floatValue = preferences.getFloat("font_scale", 1f)
         AppPreferencesState.datePattern.value = preferences.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
         AppPreferencesState.startOfWeek.intValue = preferences.getInt("start_of_week", java.time.DayOfWeek.SUNDAY.value)
         val use24Hour = AppPreferencesState.use24Hour.value

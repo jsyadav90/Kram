@@ -150,7 +150,6 @@ object AppPreferencesState {
     val openHomeFromNotification = mutableStateOf(false)
     val openAddReminder = mutableStateOf(false)
     val ringingReminderIds = mutableStateListOf<Long>()
-    val fontScale = mutableFloatStateOf(1f)
     val datePattern = mutableStateOf("MMM d, yyyy")
     val startOfWeek = mutableIntStateOf(DayOfWeek.SUNDAY.value)
 
@@ -216,6 +215,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
+        prefs.edit().remove("font_scale").apply()
         val packageInfo = packageManager.getPackageInfo(packageName, 0)
         if (!prefs.contains("restore_onboarding_decision") &&
             packageInfo.firstInstallTime < packageInfo.lastUpdateTime
@@ -224,7 +224,6 @@ class MainActivity : FragmentActivity() {
         }
         AppPreferencesState.darkMode.value = prefs.getBoolean("dark", false)
         AppPreferencesState.use24Hour.value = prefs.getBoolean("24h", false)
-        AppPreferencesState.fontScale.floatValue = prefs.getFloat("font_scale", 1f)
         AppPreferencesState.datePattern.value = prefs.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
         AppPreferencesState.startOfWeek.intValue = prefs.getInt("start_of_week", DayOfWeek.SUNDAY.value)
         AppPreferencesState.refreshRingingReminders(this)
@@ -344,7 +343,6 @@ private data class ReminderOpenRequest(val reminder: ReminderEntity, val occurre
 @Composable
 fun OfflineReminderTheme(content: @Composable () -> Unit) {
     val darkPreference = AppPreferencesState.darkMode.value
-    val density = androidx.compose.ui.platform.LocalDensity.current
     val colorScheme = if (darkPreference) darkColorScheme(
         primary = androidx.compose.ui.graphics.Color(0xFF8ED8B0),
         onPrimary = androidx.compose.ui.graphics.Color(0xFF00391D),
@@ -364,9 +362,7 @@ fun OfflineReminderTheme(content: @Composable () -> Unit) {
         surface = androidx.compose.ui.graphics.Color(0xFFF8FBF8),
         surfaceVariant = androidx.compose.ui.graphics.Color(0xFFE2E8E2)
     )
-    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, AppPreferencesState.fontScale.floatValue)) {
-        MaterialTheme(colorScheme = colorScheme, typography = Typography(), shapes = Shapes(extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(6.dp), small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), medium = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), large = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)), content = content)
-    }
+    MaterialTheme(colorScheme = colorScheme, typography = Typography(), shapes = Shapes(extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(6.dp), small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), medium = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), large = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)), content = content)
 }
 
 @Composable
@@ -470,7 +466,6 @@ fun AppContent(vm: ReminderViewModel? = null) {
                 showRestoreIntroduction = false
                 AppPreferencesState.darkMode.value = settingsPreferences.getBoolean("dark", false)
                 AppPreferencesState.use24Hour.value = settingsPreferences.getBoolean("24h", false)
-                AppPreferencesState.fontScale.floatValue = settingsPreferences.getFloat("font_scale", 1f)
                 AppPreferencesState.datePattern.value =
                     settingsPreferences.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
                 AppPreferencesState.startOfWeek.intValue =
@@ -1664,7 +1659,6 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     var twentyFour by remember { mutableStateOf(prefs.getBoolean("24h", false)) }
     var vibration by remember { mutableStateOf(prefs.getBoolean("vibration", true)) }
     var defaultSound by remember { mutableStateOf(prefs.getBoolean("default_sound", true)) }
-    var fontScale by remember { mutableFloatStateOf(prefs.getFloat("font_scale", 1f)) }
     var datePattern by remember { mutableStateOf(prefs.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy") }
     var weekStart by remember { mutableIntStateOf(prefs.getInt("start_of_week", DayOfWeek.SUNDAY.value)) }
     var defaultAlarmType by remember { mutableStateOf(prefs.getString("default_alarm_type", "LOUD_ALARM") ?: "LOUD_ALARM") }
@@ -1871,17 +1865,6 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
         if (selectedCategory == "General settings") item { SettingsCard(null) {
             SettingsToggle("Dark theme", dark) { dark = it; prefs.edit().putBoolean("dark", it).apply(); AppPreferencesState.darkMode.value = it }
             SettingsToggle("24-hour time", twentyFour) { twentyFour = it; prefs.edit().putBoolean("24h", it).apply(); AppPreferencesState.use24Hour.value = it }
-            Text("Font size", style = MaterialTheme.typography.labelLarge)
-            val sizes = listOf("Small" to 0.85f, "Medium" to 1f, "Large" to 1.15f, "Extra large" to 1.3f)
-            sizes.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { (label, scale) ->
-                        FilterChip(selected = fontScale == scale, onClick = { fontScale = scale; AppPreferencesState.fontScale.floatValue = scale; prefs.edit().putFloat("font_scale", scale).apply() }, label = { Text(label) }, modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-            Slider(value = fontScale, onValueChange = { value -> fontScale = value; AppPreferencesState.fontScale.floatValue = value }, onValueChangeFinished = { prefs.edit().putFloat("font_scale", fontScale).apply() }, valueRange = 0.85f..1.3f)
-            TextButton(onClick = { fontScale = 1f; AppPreferencesState.fontScale.floatValue = 1f; prefs.edit().putFloat("font_scale", 1f).apply() }) { Text("Reset to medium") }
             Text("Date format", style = MaterialTheme.typography.labelLarge)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("MMM d, yyyy", "dd/MM/yyyy", "yyyy-MM-dd").forEach { pattern ->
@@ -1901,11 +1884,9 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text("Home screen shortcut", style = MaterialTheme.typography.labelLarge)
-            Text(
-                "Add a + Reminder icon to your home screen for quick access.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SettingsLabelWithInfo(
+                "Home screen shortcut",
+                "Add a + Reminder icon to your home screen for quick access."
             )
             Button(
                 onClick = { shortcutMessage = requestAddReminderShortcut(context) },
@@ -1920,7 +1901,10 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
             }
         } }
         if (selectedCategory == "Snooze settings") item { SettingsCard(null) {
-            Text("Use this when a reminder is snoozed without a custom duration.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsLabelWithInfo(
+                "Snooze duration",
+                "Use this when a reminder is snoozed without a custom duration."
+            )
             Spacer(Modifier.height(10.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(snoozeValue, { val value = it.filter(Char::isDigit).take(3); snoozeValue = value; saveDefaultSnooze(value, snoozeUnit) }, Modifier.weight(1f), label = { Text("Value") }, singleLine = true)
                 Box {
@@ -1961,17 +1945,26 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1, 2, 5, 10, 30).forEach { minutes -> FilterChip(selected = alarmRingMinutes == minutes, onClick = { alarmRingMinutes = minutes; prefs.edit().putInt("alarm_ring_minutes", minutes).apply() }, label = { Text("${minutes}m") }, modifier = Modifier.weight(1f)) }
             }
-            SettingsToggle("Default sound", defaultSound) { defaultSound = it; prefs.edit().putBoolean("default_sound", it).apply() }
-            SettingsToggle("Default vibration", vibration) { vibration = it; prefs.edit().putBoolean("vibration", it).apply() }
-            Text("Used by all reminders unless a specific reminder overrides it.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsToggle(
+                "Default sound",
+                defaultSound,
+                infoDescription = "Used by all reminders unless a specific reminder overrides it."
+            ) { defaultSound = it; prefs.edit().putBoolean("default_sound", it).apply() }
+            SettingsToggle(
+                "Default vibration",
+                vibration,
+                infoDescription = "Used by all reminders unless a specific reminder overrides it."
+            ) { vibration = it; prefs.edit().putBoolean("vibration", it).apply() }
             Spacer(Modifier.height(10.dp)); OutlinedButton(onClick = {
                 val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply { putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM); putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true); putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true); defaultRingtoneUri?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it)) } }
                 ringtonePicker.launch(intent)
             }, Modifier.fillMaxWidth()) { Text("$ringtoneName") }
             if (defaultRingtoneUri != null) TextButton(onClick = { defaultRingtoneUri = null; prefs.edit().remove("default_ringtone_uri").apply() }) { Text("Use system default") }
-            Text("Alarm volume: $alarmVolume%", style = MaterialTheme.typography.labelLarge)
+            SettingsLabelWithInfo(
+                "Alarm volume: $alarmVolume%",
+                "Per-ringtone volume requires Android 9 or later; older devices use their system alarm volume."
+            )
             Slider(value = alarmVolume.toFloat(), onValueChange = { alarmVolume = it.roundToInt().coerceIn(0, 100) }, onValueChangeFinished = { prefs.edit().putInt("alarm_volume", alarmVolume).apply() }, valueRange = 0f..100f, enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) Text("Per-ringtone volume requires Android 9 or later; this device uses its system alarm volume.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = {
                 testRingtone?.stop()
                 val uri = defaultRingtoneUri?.let(Uri::parse) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
@@ -1982,20 +1975,32 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                 scope.launch { kotlinx.coroutines.delay(4000); if (testRingtone === test) { test?.stop(); testRingtone = null } }
             }, enabled = alarmVolume > 0) { Icon(Icons.Default.PlayArrow, "Test ringtone"); Text("Test ringtone") }
             Spacer(Modifier.height(12.dp))
-            Text("Alarm access", style = MaterialTheme.typography.labelLarge)
             val alarmManager = context.getSystemService(AlarmManager::class.java)
             val exact = Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()
-            Text(if (exact) "Exact alarms are available" else "Exact alarm access is disabled. Open system settings to enable it.", style = MaterialTheme.typography.bodyMedium)
+            SettingsLabelWithInfo(
+                "Alarm access",
+                if (exact) "Exact alarms are available."
+                else "Exact alarm access is disabled. Open system settings to enable it."
+            )
             if (!exact) TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }) }) { Text("Open exact alarm settings") }
             if (Build.VERSION.SDK_INT >= 34) {
                 val manager = context.getSystemService(NotificationManager::class.java)
                 val fullScreenAllowed = manager.canUseFullScreenIntent()
-                Spacer(Modifier.height(8.dp)); Text(if (fullScreenAllowed) "Full-screen alarm access is available. Loud alarms can open the alarm controls over the lock screen." else "Android will show a notification instead of opening the alarm controls. Tap the notification to snooze or stop.", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                SettingsLabelWithInfo(
+                    "Full-screen alarm access",
+                    if (fullScreenAllowed) "Full-screen alarm access is available. Loud alarms can open the alarm controls over the lock screen."
+                    else "Android will show a notification instead of opening the alarm controls. Tap the notification to snooze or stop."
+                )
                 if (!fullScreenAllowed) TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).setData(Uri.parse("package:${context.packageName}")).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }) }) { Text("Open full-screen alarm settings") }
             }
         } }
         if (selectedCategory == "Notification settings") item { SettingsCard(null) {
-            SettingsToggle("Notifications", notificationsEnabled) { notificationsEnabled = it; prefs.edit().putBoolean("notifications_enabled", it).apply() }
+            SettingsToggle(
+                "Notifications",
+                notificationsEnabled,
+                infoDescription = "Notification delivery also follows Android notification permission and channel settings."
+            ) { notificationsEnabled = it; prefs.edit().putBoolean("notifications_enabled", it).apply() }
             SettingsToggle("Sound", notificationSound) { notificationSound = it; prefs.edit().putBoolean("notification_sound", it).apply() }
             SettingsToggle("Vibration", notificationVibration) { notificationVibration = it; prefs.edit().putBoolean("notification_vibration", it).apply() }
             Text("When notification is tapped", style = MaterialTheme.typography.labelLarge)
@@ -2003,14 +2008,15 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                 FilterChip(selected = openAlarmFromNotification, onClick = { openAlarmFromNotification = true; prefs.edit().putString("notification_behavior", "ALARM_SCREEN").apply() }, label = { Text("Alarm screen") })
                 FilterChip(selected = !openAlarmFromNotification, onClick = { openAlarmFromNotification = false; prefs.edit().putString("notification_behavior", "APP").apply() }, label = { Text("Home screen") })
             }
-            Text("Notification delivery also follows Android notification permission and channel settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } }
         if (selectedCategory == "Data & storage") item {
             BackupRestoreSettings(context) { securityMessage = it }
         }
         if (selectedCategory == "Data & storage") item { SettingsCard(null) {
-            Text("Auto-delete completed reminders", style = MaterialTheme.typography.labelLarge)
-            Text("Completed reminders older than this period will be removed from device storage.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsLabelWithInfo(
+                "Auto-delete completed reminders",
+                "Completed reminders older than this period will be removed from device storage."
+            )
             Spacer(Modifier.height(10.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(cleanupValue, { value -> cleanupValue = value.filter(Char::isDigit).take(3); prefs.edit().putInt("cleanup_value", cleanupValue.toIntOrNull()?.coerceIn(1, 365) ?: 30).apply(); CleanupWorker.schedule(context); CleanupWorker.runNow(context) }, Modifier.weight(1f), label = { Text("") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("DAYS", "MONTHS", "YEARS").forEach { unit -> FilterChip(selected = cleanupUnit == unit, onClick = { cleanupUnit = unit; prefs.edit().putString("cleanup_unit", unit).apply(); CleanupWorker.schedule(context); CleanupWorker.runNow(context) }, label = { Text(unit.lowercase().replaceFirstChar { it.uppercase() }) }) } }
@@ -2037,6 +2043,10 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                                 openAppLockSettings()
                             }
                         )
+                        SettingsInfoIcon(
+                            "App Lock",
+                            "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods."
+                        )
                         Switch(
                             checked = appLockEnabled,
                             onCheckedChange = { enabled ->
@@ -2054,19 +2064,13 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                             modifier = Modifier.semantics { contentDescription = "App Lock" }
                         )
                     }
-                    Text(
-                        "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
             item {
-                SettingsCard("Privacy information") {
-                    Text("Reminders and settings remain stored locally unless you explicitly use a cloud backup.")
-                    Spacer(Modifier.height(6.dp))
-                    Text("Automatic Backup remains off by default. A future cloud backup must be encrypted on this device and recoverable through the configured passkey.")
-                }
+                SettingsCard(
+                    "Privacy information",
+                    infoDescription = "Reminders and settings remain stored locally unless you explicitly use a cloud backup. Automatic Backup remains off by default. A future cloud backup must be encrypted on this device and recoverable through the configured passkey."
+                ) {}
             }
         }
     }
@@ -2499,9 +2503,11 @@ fun EditorSection(
     title: String,
     fullWidth: Boolean = false,
     highlighted: Boolean = false,
+    iconHighlighted: Boolean = true,
+    onIconClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val fontScale = AppPreferencesState.fontScale.floatValue
+    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     val icon = when (title) {
         "Reminder Date & Time" -> Icons.Default.CalendarMonth
         "Due Date (Optional)" -> Icons.Default.Event
@@ -2513,13 +2519,14 @@ fun EditorSection(
         else -> null
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = maxWidth < 345.dp || fontScale > 1.05f
+            val compact = maxWidth < 220.dp || fontScale > 1.15f ||
+                title == "Repeat on" || title == "Yearly date"
         val sectionContent: @Composable ColumnScope.() -> Unit = {
             when {
                 title.isBlank() || fullWidth -> content()
                 compact -> {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        icon?.let { EditorIconTile(it, highlighted) }
+                        icon?.let { EditorIconTile(it, iconHighlighted, onIconClick) }
                         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.height(8.dp))
@@ -2530,7 +2537,7 @@ fun EditorSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    icon?.let { EditorIconTile(it, highlighted) }
+                    icon?.let { EditorIconTile(it, iconHighlighted, onIconClick) }
                     Text(
                         title,
                         Modifier.weight(0.85f),
@@ -2564,15 +2571,25 @@ fun EditorSection(
 }
 
 @Composable
-private fun EditorIconTile(icon: ImageVector, highlighted: Boolean = false) {
+private fun EditorIconTile(
+    icon: ImageVector,
+    highlighted: Boolean = true,
+    onClick: (() -> Unit)? = null
+) {
     Surface(
-        modifier = Modifier.size(34.dp),
+        modifier = Modifier
+            .size(34.dp)
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it },
         shape = RoundedCornerShape(12.dp),
-        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(19.dp),
+                tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -2588,7 +2605,7 @@ private fun EditorFieldRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
     ) {
-        EditorIconTile(icon)
+        EditorIconTile(icon, highlighted = true)
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
@@ -2875,9 +2892,12 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
     var description by remember { mutableStateOf(reminder?.description ?: "") }
     var dateTime by remember { mutableStateOf(initial) }
     var dueDateTime by remember { mutableStateOf(reminder?.dueAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }) }
+    var dueDateEnabled by remember { mutableStateOf(reminder?.dueAt != null) }
     var alarmType by remember { mutableStateOf(reminder?.alarmType ?: (prefs.getString("default_alarm_type", "LOUD_ALARM") ?: "LOUD_ALARM")) }
     var priority by remember { mutableStateOf(reminder?.priority ?: "DEFAULT") }
     var recurrence by remember { mutableStateOf(if (reminder?.recurrenceType?.startsWith("CUSTOM_") == true) "CUSTOM" else reminder?.recurrenceType ?: "NONE") }
+    var repeatEnabled by remember { mutableStateOf(!reminder?.recurrenceType.isNullOrBlank() && reminder?.recurrenceType != "NONE") }
+    var repeatEndEnabled by remember { mutableStateOf(reminder?.repeatUntil != null) }
     var customRepeatUnit by remember { mutableStateOf(reminder?.recurrenceType?.substringAfter("CUSTOM_", "DAYS") ?: "DAYS") }
     var intervalInput by remember { mutableStateOf((reminder?.interval ?: 1).toString()) }
     var monthlyDay by remember { mutableIntStateOf(reminder?.monthlyDay ?: dateTime.dayOfMonth.coerceIn(1, 31)) }
@@ -2904,6 +2924,8 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
     var showMonthlyDayOptions by remember { mutableStateOf(false) }
     var showYearlyMonthOptions by remember { mutableStateOf(false) }
     var showYearlyDayOptions by remember { mutableStateOf(false) }
+    var showAlarmTypeOptions by remember { mutableStateOf(false) }
+    var showPriorityOptions by remember { mutableStateOf(false) }
     var repeatEndError by remember { mutableStateOf(false) }
     var weekdayError by remember { mutableStateOf(false) }
     var intervalError by remember { mutableStateOf(false) }
@@ -2911,7 +2933,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
     val use24Hour = AppPreferencesState.use24Hour.value
     val timePattern = if (use24Hour) "HH:mm" else "h:mm a"
     val datePattern = AppPreferencesState.datePattern.value
-    val fontScale = AppPreferencesState.fontScale.floatValue
+    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     val enlargedFont = fontScale > 1.15f
     val repeatInlineThreshold = 180.dp * fontScale
 
@@ -2988,7 +3010,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     OutlinedTextField(description, { description = it.take(4000) }, Modifier.fillMaxWidth(), placeholder = { Text("Add description (optional)") }, minLines = 3)
                 }
             } }
-            item { EditorSection("Reminder Date & Time", highlighted = true) {
+            item { EditorSection("Reminder Date & Time") {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     ReminderDateTimePickerRow(
                         dateText = dateTime.format(DateTimeFormatter.ofPattern(datePattern)),
@@ -3000,66 +3022,84 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
                 if (timeError) Text("Reminder time must be in the future", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
-            item { EditorSection("Due Date (Optional)") {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    ReminderDateTimePickerRow(
-                        dateText = dueDateTime?.format(DateTimeFormatter.ofPattern(datePattern)) ?: "Select due date",
-                        timeText = dueDateTime?.format(DateTimeFormatter.ofPattern(timePattern)) ?: "Select due time",
-                        compact = maxWidth < 175.dp * fontScale || enlargedFont,
-                        timeEnabled = dueDateTime != null,
-                        onDateClick = { showDueDate = true },
-                        onTimeClick = { if (dueDateTime != null) showDueTime = true }
-                    )
+            item { EditorSection(
+                "Due Date (Optional)",
+                iconHighlighted = dueDateEnabled,
+                onIconClick = {
+                    dueDateEnabled = !dueDateEnabled
+                    if (!dueDateEnabled) {
+                        dueDateTime = null
+                        dueError = false
+                    }
                 }
-                if (dueError) Text("Due date and time cannot be earlier than the reminder schedule.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-                if (dueDateTime != null) TextButton(onClick = { dueDateTime = null; dueError = false }) { Text("Clear due date") }
+            ) {
+                if (dueDateEnabled) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        ReminderDateTimePickerRow(
+                            dateText = dueDateTime?.format(DateTimeFormatter.ofPattern(datePattern)) ?: "Select date",
+                            timeText = dueDateTime?.format(DateTimeFormatter.ofPattern(timePattern)) ?: "Select time",
+                            compact = maxWidth < 175.dp * fontScale || enlargedFont,
+                            timeEnabled = dueDateTime != null,
+                            onDateClick = { showDueDate = true },
+                            onTimeClick = { if (dueDateTime != null) showDueTime = true }
+                        )
+                    }
+                    if (dueError) Text("Due date and time cannot be earlier than the reminder schedule.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                    if (dueDateTime != null) TextButton(onClick = { dueDateTime = null; dueError = false }) { Text("Clear due date") }
+                }
             } }
             item { EditorSection("Reminder Type") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("NOTIFICATION" to "Notification", "LOUD_ALARM" to "Alarm").forEach { (value, label) ->
-                        val selected = alarmType == value
-                        OutlinedButton(
-                            onClick = { alarmType = value },
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                            )
-                        ) {
-                            if (selected) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Text(label, style = MaterialTheme.typography.labelMedium)
-                        }
+                EditorSelectionDropdown(
+                    value = if (alarmType == "LOUD_ALARM") "Alarm" else "Notification",
+                    accessibilityLabel = "Reminder Type",
+                    modifier = Modifier.fillMaxWidth(),
+                    expanded = showAlarmTypeOptions,
+                    onExpandedChange = { showAlarmTypeOptions = it }
+                ) {
+                    listOf("NOTIFICATION" to "Notification", "LOUD_ALARM" to "Alarm").forEachIndexed { index, (value, label) ->
+                        StyledDropdownMenuItem(
+                            label = label,
+                            selected = alarmType == value,
+                            onClick = { alarmType = value; showAlarmTypeOptions = false },
+                            icon = if (value == "LOUD_ALARM") Icons.Default.NotificationsActive else Icons.Default.Notifications
+                        )
+                        if (index == 0) StyledDropdownDivider()
                     }
                 }
             } }
             item { EditorSection("Priority") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("HIGH" to "High", "DEFAULT" to "Medium", "LOW" to "Low").forEach { (value, label) ->
-                        val color = priorityColor(value)
-                        val selected = priority == value
-                        OutlinedButton(
-                            onClick = { priority = value },
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (selected) color.copy(alpha = 0.16f) else Color.Transparent,
-                                contentColor = if (selected) color else MaterialTheme.colorScheme.onSurface
-                            )
-                        ) {
-                            if (selected) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp), tint = color)
-                                Spacer(Modifier.width(2.dp))
-                            }
-                            Text(label, style = MaterialTheme.typography.labelSmall)
-                        }
+                EditorSelectionDropdown(
+                    value = when (priority) { "HIGH" -> "High"; "LOW" -> "Low"; else -> "Medium" },
+                    accessibilityLabel = "Priority",
+                    modifier = Modifier.fillMaxWidth(),
+                    expanded = showPriorityOptions,
+                    onExpandedChange = { showPriorityOptions = it }
+                ) {
+                    listOf("HIGH" to "High", "DEFAULT" to "Medium", "LOW" to "Low").forEachIndexed { index, (value, label) ->
+                        StyledDropdownMenuItem(
+                            label = label,
+                            selected = priority == value,
+                            onClick = { priority = value; showPriorityOptions = false },
+                            icon = Icons.Default.Flag
+                        )
+                        if (index < 2) StyledDropdownDivider()
                     }
                 }
             } }
-            item { EditorSection("Repeat") {
+            item { EditorSection(
+                "Repeat",
+                iconHighlighted = repeatEnabled,
+                onIconClick = {
+                    repeatEnabled = !repeatEnabled
+                    if (!repeatEnabled) {
+                        recurrence = "NONE"
+                        repeatUntil = null
+                        repeatEndEnabled = false
+                        showRepeatOptions = false
+                    }
+                }
+            ) {
+                if (!repeatEnabled) return@EditorSection
                 val repeatOptions = listOf(
                     "NONE" to "None",
                     "DAILY" to "Daily",
@@ -3116,7 +3156,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            if (recurrence == "CUSTOM") item { EditorSection("Custom interval") {
+            if (repeatEnabled && recurrence == "CUSTOM") item { EditorSection("Custom interval", iconHighlighted = repeatEnabled) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val chooseUnit: @Composable (Boolean) -> Unit = { fillWidth ->
                         EditorSelectionDropdown(
@@ -3143,7 +3183,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                             }
                         }
                     }
-                    if (maxWidth < repeatInlineThreshold) {
+                    if (maxWidth < repeatInlineThreshold * 0.75f) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             CompactRepeatNumberField(intervalInput, "Every", Modifier.fillMaxWidth(), isError = intervalError) {
                                 intervalInput = it.take(3).let { text -> text.toIntOrNull()?.coerceIn(1, 365)?.toString() ?: text }
@@ -3163,14 +3203,17 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
                 if (intervalError) Text("Enter a value between 1 and 365.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
-            if (recurrence == "DAILY") item { EditorSection("Repeat every") {
-                CompactRepeatNumberField(intervalInput, "Days", Modifier.fillMaxWidth(), isError = intervalError) {
-                    intervalInput = it.take(3).let { text -> text.toIntOrNull()?.coerceIn(1, 365)?.toString() ?: text }
-                    intervalError = false
+            if (repeatEnabled && recurrence == "DAILY") item { EditorSection("Repeat every", iconHighlighted = repeatEnabled) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CompactRepeatNumberField(intervalInput, "Every", Modifier.weight(1f), isError = intervalError) {
+                        intervalInput = it.take(3).let { text -> text.toIntOrNull()?.coerceIn(1, 365)?.toString() ?: text }
+                        intervalError = false
+                    }
+                    Text("Days", style = MaterialTheme.typography.labelLarge)
                 }
                 if (intervalError) Text("Enter a value between 1 and 365.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
-            if (recurrence == "MONTHLY" || (recurrence == "CUSTOM" && customRepeatUnit == "MONTHS")) item { EditorSection("Monthly day") {
+            if (repeatEnabled && recurrence == "MONTHLY" || repeatEnabled && (recurrence == "CUSTOM" && customRepeatUnit == "MONTHS")) item { EditorSection("Monthly day", iconHighlighted = repeatEnabled) {
                 EditorSelectionDropdown(
                     value = monthlyDay.toString(),
                     accessibilityLabel = "Day $monthlyDay",
@@ -3192,7 +3235,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            if (recurrence == "YEARLY" || (recurrence == "CUSTOM" && customRepeatUnit == "YEARS")) item { EditorSection("Yearly date") {
+            if (repeatEnabled && (recurrence == "YEARLY" || (recurrence == "CUSTOM" && customRepeatUnit == "YEARS"))) item { EditorSection("Yearly date", iconHighlighted = repeatEnabled) {
                 val maxYearlyDay = Month.of(yearlyMonth).length(true)
                 val monthMenuContent: @Composable ColumnScope.() -> Unit = {
                     Month.values().forEachIndexed { index, month ->
@@ -3228,7 +3271,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                         EditorSelectionDropdown(
                             value = Month.of(yearlyMonth).getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
                             accessibilityLabel = "Month ${Month.of(yearlyMonth).getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())}",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1.2f),
                             expanded = showYearlyMonthOptions,
                             onExpandedChange = { showYearlyMonthOptions = it },
                             menuContent = monthMenuContent
@@ -3236,7 +3279,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                         EditorSelectionDropdown(
                             value = yearlyDay.toString(),
                             accessibilityLabel = "Day $yearlyDay",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.8f),
                             expanded = showYearlyDayOptions,
                             onExpandedChange = { showYearlyDayOptions = it },
                             menuContent = dayMenuContent
@@ -3266,16 +3309,16 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            if (recurrence == "WEEKLY" || (recurrence == "CUSTOM" && customRepeatUnit == "WEEKS")) item { EditorSection("Repeat on") {
+            if (repeatEnabled && (recurrence == "WEEKLY" || (recurrence == "CUSTOM" && customRepeatUnit == "WEEKS"))) item { EditorSection("Repeat on", iconHighlighted = repeatEnabled) {
                 val weekdayChipColors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val threeLetterWidth = maxOf(44.dp, 48.dp * fontScale)
-                    val useThreeLetterLabels = maxWidth >= threeLetterWidth * 4 + 12.dp
+                    val useThreeLetterLabels = maxWidth >= threeLetterWidth * 7 + 24.dp
                     val chipWidth = if (useThreeLetterLabels) threeLetterWidth else maxOf(36.dp, 40.dp * fontScale)
-                    val maxItemsPerRow = if (maxWidth >= chipWidth * 4 + 12.dp) 4 else 3
+                    val maxItemsPerRow = ((maxWidth + 4.dp) / (chipWidth + 4.dp)).toInt().coerceIn(1, 7)
                     FlowRow(
                         Modifier.fillMaxWidth(),
                         maxItemsInEachRow = maxItemsPerRow,
@@ -3300,12 +3343,24 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
                 if (selectedWeekdays.isEmpty() || weekdayError) Text("Select at least one weekday.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
-            if (recurrence != "NONE") item { EditorSection("Repeat end date (optional)") {
-                OutlinedButton(onClick = { showRepeatEndDate = true }, Modifier.fillMaxWidth()) {
-                    Text(repeatUntil?.let { Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern(datePattern)) } ?: "No end date")
+            if (repeatEnabled && recurrence != "NONE") item { EditorSection(
+                "Repeat end date (optional)",
+                iconHighlighted = repeatEndEnabled,
+                onIconClick = {
+                    repeatEndEnabled = !repeatEndEnabled
+                    if (!repeatEndEnabled) {
+                        repeatUntil = null
+                        repeatEndError = false
+                    }
                 }
-                if (repeatEndError) Text("Repeat end date must be on or after the first reminder.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-                if (repeatUntil != null) TextButton(onClick = { repeatUntil = null }) { Text("Clear end date") }
+            ) {
+                if (repeatEndEnabled) {
+                    OutlinedButton(onClick = { showRepeatEndDate = true }, Modifier.fillMaxWidth()) {
+                        Text(repeatUntil?.let { Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern(datePattern)) } ?: "Select end date")
+                    }
+                    if (repeatEndError) Text("Repeat end date must be on or after the first reminder.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                    if (repeatUntil != null) TextButton(onClick = { repeatUntil = null }) { Text("Clear end date") }
+                }
             } }
             if (alarmType == "LOUD_ALARM") item { EditorSection("Sound & Vibration") {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -3319,26 +3374,19 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                         FilterChip(
                             selected = sound,
                             onClick = { sound = !sound },
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            modifier = Modifier.heightIn(min = 44.dp),
                             label = { Text("Sound") },
                             colors = soundChipColors
                         )
                         FilterChip(
                             selected = vibration,
                             onClick = { vibration = !vibration },
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            modifier = Modifier.heightIn(min = 44.dp),
                             label = { Text("Vibration") },
                             colors = soundChipColors
                         )
                     }
-                    if (maxWidth < repeatInlineThreshold) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FilterChip(selected = sound, onClick = { sound = !sound }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), label = { Text("Sound") }, colors = soundChipColors)
-                            FilterChip(selected = vibration, onClick = { vibration = !vibration }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), label = { Text("Vibration") }, colors = soundChipColors)
-                        }
-                    } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = soundControls)
-                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = soundControls)
                 }
                 if (sound) {
                     Spacer(Modifier.height(10.dp))

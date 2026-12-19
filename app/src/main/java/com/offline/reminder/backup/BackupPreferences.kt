@@ -7,7 +7,6 @@ object BackupPreferences {
     private val allowedKeys = setOf(
         "dark",
         "24h",
-        "font_scale",
         "date_pattern",
         "start_of_week",
         "default_alarm_type",
@@ -26,6 +25,7 @@ object BackupPreferences {
         "cleanup_value",
         "cleanup_unit"
     )
+    private val ignoredLegacyKeys = setOf("font_scale")
 
     fun containsBackupPreference(key: String?): Boolean = key != null && key in allowedKeys
 
@@ -50,9 +50,12 @@ object BackupPreferences {
             "The backup contains duplicate setting entries."
         }
         val editor = context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE).edit()
-        allowedKeys.forEach(editor::remove)
+        (allowedKeys + ignoredLegacyKeys).forEach(editor::remove)
         values.forEach { preference ->
-            require(preference.key in allowedKeys) { "The backup contains an unsupported setting." }
+            require(preference.key in allowedKeys || preference.key in ignoredLegacyKeys) {
+                "The backup contains an unsupported setting."
+            }
+            if (preference.key in ignoredLegacyKeys) return@forEach
             when (preference.type) {
                 "BOOLEAN" -> editor.putBoolean(preference.key, preference.value.toBooleanStrict())
                 "INT" -> editor.putInt(preference.key, preference.value.toInt())
