@@ -1,4 +1,4 @@
-# Offline Reminder
+# MyTick
 
 A local-first Android reminder application built with Kotlin, Jetpack Compose, Room, AlarmManager, notifications, and local preferences. Optional encrypted backups can be saved to a user-selected folder on device storage or an SD card.
 
@@ -47,6 +47,7 @@ On a reinstall, Kram asks whether to restore or start fresh. To restore, choose 
 
 - New reminders default to a future time; calendar-created reminders on a future date default to 9:00 AM.
 - The reminder time editor uses a 24-hour dial; drag the hand to change hours or minutes.
+- Pin a **+ Reminder** shortcut from **Settings → General settings** to open the add-reminder form directly from the home screen.
 - An unacknowledged alarm stays active and appears under **Overdue**; a recurring reminder advances after it is completed or stopped.
 - Deleting a recurring reminder can remove one occurrence while keeping later repeats, or delete the entire series.
 - Reminders can be paused and resumed from their details, and upcoming reminders are grouped by their next scheduled date.

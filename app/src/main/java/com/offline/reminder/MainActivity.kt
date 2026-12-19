@@ -8,8 +8,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -109,6 +112,34 @@ private fun Intent.pickedRingtoneUri(): Uri? = if (Build.VERSION.SDK_INT >= 33) 
     getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
 }
 
+private const val OPEN_ADD_REMINDER_EXTRA = "open_add_reminder"
+
+private fun requestAddReminderShortcut(context: Context): String {
+    val shortcutManager = context.getSystemService(ShortcutManager::class.java)
+    if (!shortcutManager.isRequestPinShortcutSupported) {
+        return "This home screen doesn't support pinned shortcuts."
+    }
+
+    val shortcutIntent = Intent(context, MainActivity::class.java).apply {
+        action = Intent.ACTION_MAIN
+        addCategory(Intent.CATEGORY_LAUNCHER)
+        putExtra(OPEN_ADD_REMINDER_EXTRA, true)
+        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val shortcut = ShortcutInfo.Builder(context, "add_reminder")
+        .setShortLabel("+ Reminder")
+        .setLongLabel("Add a new reminder")
+        .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+        .setIntent(shortcutIntent)
+        .build()
+
+    return if (shortcutManager.requestPinShortcut(shortcut, null)) {
+        "Confirm the shortcut request on your home screen."
+    } else {
+        "The shortcut couldn't be added. Please try again."
+    }
+}
+
 object AppPreferencesState {
     const val RINGING_REMINDER_IDS_KEY = "ringing_reminder_ids"
     private const val RINGING_UNTIL_PREFIX = "ringing_until_"
@@ -117,6 +148,7 @@ object AppPreferencesState {
     val use24Hour = mutableStateOf(false)
     val openDetailsId = mutableLongStateOf(-1L)
     val openHomeFromNotification = mutableStateOf(false)
+    val openAddReminder = mutableStateOf(false)
     val ringingReminderIds = mutableStateListOf<Long>()
     val fontScale = mutableFloatStateOf(1f)
     val datePattern = mutableStateOf("MMM d, yyyy")
@@ -198,6 +230,7 @@ class MainActivity : FragmentActivity() {
         AppPreferencesState.refreshRingingReminders(this)
         AppPreferencesState.openDetailsId.longValue = intent.getLongExtra("open_details_id", -1L)
         AppPreferencesState.openHomeFromNotification.value = intent.getBooleanExtra("open_home_from_notification", false)
+        AppPreferencesState.openAddReminder.value = intent.getBooleanExtra(OPEN_ADD_REMINDER_EXTRA, false)
         AppLockSession.initialize(this)
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -215,6 +248,7 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         AppPreferencesState.openDetailsId.longValue = intent.getLongExtra("open_details_id", -1L)
         AppPreferencesState.openHomeFromNotification.value = intent.getBooleanExtra("open_home_from_notification", false)
+        AppPreferencesState.openAddReminder.value = intent.getBooleanExtra(OPEN_ADD_REMINDER_EXTRA, false)
     }
 
     override fun onResume() {
@@ -420,6 +454,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
     val destinationHistory = remember { mutableStateListOf<String>() }
     val pendingDetailsId = AppPreferencesState.openDetailsId.longValue
     val openHomeFromNotification = AppPreferencesState.openHomeFromNotification.value
+    val openAddReminder = AppPreferencesState.openAddReminder.value
     val ringingIds = AppPreferencesState.ringingReminderIds.toList()
     val ringingReminders = reminderList.filter { it.id in ringingIds && !it.completed }
 
@@ -445,7 +480,20 @@ fun AppContent(vm: ReminderViewModel? = null) {
         return
     }
 
-    LaunchedEffect(reminders, pendingDetailsId, openHomeFromNotification) {
+    LaunchedEffect(reminders, pendingDetailsId, openHomeFromNotification, openAddReminder) {
+        if (openAddReminder) {
+            destination = "AddReminder"
+            editReminder = null
+            editorDate = null
+            showEditor = true
+            detailsTarget = null
+            settingsCategory = null
+            destinationHistory.clear()
+            AppPreferencesState.openDetailsId.longValue = -1L
+            AppPreferencesState.openHomeFromNotification.value = false
+            AppPreferencesState.openAddReminder.value = false
+            return@LaunchedEffect
+        }
         if (openHomeFromNotification) {
             destination = "Home"
             detailsTarget = null
@@ -1644,6 +1692,7 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     var showAppLockSettingsAuth by remember { mutableStateOf(false) }
     var disableConfirmationPassword by remember { mutableStateOf<CharArray?>(null) }
     var securityMessage by remember { mutableStateOf<String?>(null) }
+    var shortcutMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) { onDispose { testRingtone?.stop() } }
@@ -1850,6 +1899,24 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                 listOf("NOTIFICATION" to "Notification", "LOUD_ALARM" to "Alarm").forEach { (type, label) ->
                     FilterChip(selected = defaultAlarmType == type, onClick = { defaultAlarmType = type; prefs.edit().putString("default_alarm_type", type).apply() }, label = { Text(label) }, modifier = Modifier.weight(1f))
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Home screen shortcut", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Add a + Reminder icon to your home screen for quick access.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = { shortcutMessage = requestAddReminderShortcut(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Add + Reminder to Home screen")
+            }
+            shortcutMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } }
         if (selectedCategory == "Snooze settings") item { SettingsCard(null) {
