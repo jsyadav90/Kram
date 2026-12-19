@@ -1,6 +1,6 @@
 # Offline Reminder
 
-A local-first Android reminder application built with Kotlin, Jetpack Compose, Room, AlarmManager, notifications, and local preferences. Optional encrypted Google Drive backup is available when configured and explicitly connected.
+A local-first Android reminder application built with Kotlin, Jetpack Compose, Room, AlarmManager, notifications, and local preferences. Optional encrypted backups can be saved to a user-selected folder on device storage or an SD card.
 
 ## Build requirements
 
@@ -29,17 +29,24 @@ Release APK: `app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk` 
 
 ## Privacy and encrypted backups
 
-Reminders remain on-device unless the user sets up and runs a backup. Backup archives are compressed and encrypted on-device with AES-GCM before being uploaded to the app's hidden Google Drive `appDataFolder`; Google receives encrypted archive contents and key-wrapping metadata, not a plaintext copy of reminders. A separate backup passphrase or its recovery code is required to restore on another device. Losing both makes those backups unrecoverable. The app does not have a server-side recovery mechanism.
+Reminders remain on-device unless the user sets up and runs a backup. Backup archives are compressed and encrypted on-device with AES-GCM before being saved as files in the selected local folder. The backup passkey must be 6–18 characters. Setup requires two custom recovery questions and optionally a third; any two correct answers can recover the backup and reset the passkey. Answers are case-insensitive, must be at least eight characters, and should not be easy to guess. The two tabs in Backup Security let users change the passkey (verify the current passkey or two recovery answers) or replace recovery questions (verify at least two current answers). Saving either change queues an updated local backup. Losing the passkey and enough recovery answers makes a backup unrecoverable. Backups are not uploaded to a server.
 
-App Lock uses a local verifier protected by Android Keystore. Local security-question verifiers for same-device passphrase reset are encrypted by Android Keystore and are not included in cloud backups. App Lock also hides reminder details in notifications and the alarm screen.
+The selected `Kram` folder keeps one current backup. Kram writes and verifies a new encrypted backup before removing older Kram backup files. Backups made by older releases remain restorable with their passkey; releases before question-based recovery do not support answer recovery.
 
-After encrypted backup setup, a weekly recovery-details reminder is enabled by default and can be disabled in Backup & Restore settings. The notification does not contain the passphrase or recovery code.
+App Lock requires an App Password and can also use a 6–12 digit app PIN, a 3×3 app pattern, or Android-managed device authentication. The device option uses the system prompt and accepts the authentication supported/configured by Android, such as a biometric or device PIN, pattern, or password; Kram does not store the device credential. App credentials are salted, hashed, and encrypted with an Android Keystore key and are not included in backups. Opening App Lock settings requires the App Password. If it is forgotten, reset requires the device screen credential and clears all App Lock methods without deleting reminders or backups. App Lock also hides reminder details in notifications and the alarm screen.
 
-The app requires Internet access for the optional Drive feature. Drive backup requires an Android OAuth client registered in Google Cloud for the app's application ID and signing-certificate SHA-1 fingerprint. Without that configuration, local reminder and alarm features continue to work, but Google authorization and live backup cannot be verified.
+After encrypted backup setup, a weekly recovery-details reminder is enabled by default and can be disabled in Backup & Restore settings. The notification does not contain the passkey or recovery answers.
+
+Turn on **Backup** to show its folder and schedule controls. The folder picker opens at Downloads by default; after you approve a location, Kram creates a `Kram` subfolder there. Choose backups immediately after saved changes, daily at a selected time, weekly on a selected day and time, or monthly on a selected date and time. Android may defer scheduled work while the device is idle.
+
+Android does not notify apps when uninstall begins, so Kram cannot trigger a special backup at uninstall time. Use the selected automatic schedule or **Back Up Now** before uninstalling, and check that the latest backup completed.
+
+On a reinstall, Kram asks whether to restore or start fresh. To restore, choose the same storage location, select the Kram backup, and verify it with the passkey or two recovery answers. Recovery by answers requires setting a new passkey. Kram verifies the encrypted file before replacing the reminders on the new installation; choosing **New installation** skips restore and opens an empty Kram setup.
 
 ## Reminder behavior
 
 - New reminders default to a future time; calendar-created reminders on a future date default to 9:00 AM.
+- The reminder time editor uses a 24-hour dial; drag the hand to change hours or minutes.
 - An unacknowledged alarm stays active and appears under **Overdue**; a recurring reminder advances after it is completed or stopped.
 - Deleting a recurring reminder can remove one occurrence while keeping later repeats, or delete the entire series.
 - Reminders can be paused and resumed from their details, and upcoming reminders are grouped by their next scheduled date.

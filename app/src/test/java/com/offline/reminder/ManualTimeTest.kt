@@ -34,6 +34,13 @@ class ManualTimeTest {
         assertEquals(330f, clockDialLabelAngle("MINUTE", 11, false))
     }
 
+    @Test fun clockDialSelectionSnapsTo24HourAndSingleMinuteSteps() {
+        assertEquals(2, clockDialSelection("HOUR", 30f, true))
+        assertEquals(23, clockDialSelection("HOUR", 345f, true))
+        assertEquals(4, clockDialSelection("MINUTE", 24f, true))
+        assertEquals(59, clockDialSelection("MINUTE", 354f, true))
+    }
+
     @Test fun selectedTimeDropsSecondsAndNanoseconds() {
         val initial = ZonedDateTime.parse("2026-12-11T17:49:37.123456789+05:30[Asia/Kolkata]")
         val selected = setManualTimeAtMinutePrecision(initial, 17, 56)

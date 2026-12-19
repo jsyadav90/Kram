@@ -44,7 +44,7 @@ class BackupPassphraseReminderWorker(
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("Review your backup recovery details")
-            .setContentText("Make sure you know where your backup passphrase and recovery code are stored.")
+            .setContentText("Make sure you remember your backup passkey and at least two recovery answers.")
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(openApp)
             .setAutoCancel(true)

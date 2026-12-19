@@ -27,6 +27,8 @@ object BackupPreferences {
         "cleanup_unit"
     )
 
+    fun containsBackupPreference(key: String?): Boolean = key != null && key in allowedKeys
+
     fun snapshot(context: Context): List<BackupPreference> {
         val values = context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE).all
         return values.entries
@@ -48,6 +50,7 @@ object BackupPreferences {
             "The backup contains duplicate setting entries."
         }
         val editor = context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE).edit()
+        allowedKeys.forEach(editor::remove)
         values.forEach { preference ->
             require(preference.key in allowedKeys) { "The backup contains an unsupported setting." }
             when (preference.type) {

@@ -67,8 +67,7 @@ data class BackupPreference(
 
 data class CreatedBackupKey(
     val manifest: BackupKeyManifest,
-    val masterKey: ByteArray,
-    val recoveryCode: String
+    val masterKey: ByteArray
 )
 
 object BackupCrypto {
@@ -78,11 +77,12 @@ object BackupCrypto {
     private const val GCM_NONCE_BYTES = 12
     private const val GCM_TAG_BITS = 128
     private const val PBKDF2_ITERATIONS = 600_000
+    private const val MIN_PASSPHRASE_LENGTH = 6
+    private const val MAX_PASSPHRASE_LENGTH = 18
     private const val MAX_DECOMPRESSED_BYTES = 50 * 1024 * 1024
     private const val LOCAL_KEY_ALIAS = "kram_backup_local_master"
     private const val LOCAL_PREFERENCES = "backup_local_keys"
     private const val LOCAL_MASTER_KEY = "wrapped_master_key"
-    private const val LOCAL_RECOVERY_CODE = "wrapped_recovery_code"
     private const val LOCAL_AAD = "Kram local backup key v1"
     private val random = SecureRandom()
     private val json = Json {
@@ -90,19 +90,20 @@ object BackupCrypto {
         ignoreUnknownKeys = false
     }
 
-    fun generateRecoveryCode(): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(MASTER_KEY_BYTES).also(random::nextBytes))
-
-    fun createKey(passphrase: CharArray, recoveryCode: String, now: Long = System.currentTimeMillis()): CreatedBackupKey {
-        require(passphrase.size >= 12) { "Use at least 12 characters for the backup passphrase." }
-        val recoveryKey = decodeRecoveryCode(recoveryCode)
+    fun createKey(
+        passphrase: CharArray,
+        recoveryQuestions: List<BackupRecoveryQuestion>,
+        now: Long = System.currentTimeMillis()
+    ): CreatedBackupKey {
+        require(passphrase.size in MIN_PASSPHRASE_LENGTH..MAX_PASSPHRASE_LENGTH) {
+            "Use a backup passphrase from 6 to 18 characters."
+        }
+        require(recoveryQuestions.size in 2..3) { "Set two or three recovery questions." }
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val masterKey = ByteArray(MASTER_KEY_BYTES).also(random::nextBytes)
         var passphraseKey: ByteArray? = null
         var passphraseNonce: ByteArray? = null
         var passphraseWrapped: ByteArray? = null
-        var recoveryNonce: ByteArray? = null
-        var recoveryWrapped: ByteArray? = null
         var success = false
         try {
             val derivedPassphraseKey = derivePassphraseKey(passphrase, salt)
@@ -112,30 +113,25 @@ object BackupCrypto {
             val passphraseWrappedBytes = passphraseWrap.second
             passphraseNonce = passphraseNonceBytes
             passphraseWrapped = passphraseWrappedBytes
-            val recoveryWrap = wrap(recoveryKey, masterKey)
-            val recoveryNonceBytes = recoveryWrap.first
-            val recoveryWrappedBytes = recoveryWrap.second
-            recoveryNonce = recoveryNonceBytes
-            recoveryWrapped = recoveryWrappedBytes
+            val keyId = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(ByteArray(16).also(random::nextBytes))
+            val recoveryMetadata = QuestionAnswerRecovery.create(masterKey, keyId, recoveryQuestions)
             val manifest = BackupKeyManifest(
-                keyId = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(random::nextBytes)),
+                keyId = keyId,
                 updatedAt = now,
                 passphraseSalt = encode(salt),
                 passphraseNonce = encode(passphraseNonceBytes),
                 passphraseWrappedMasterKey = encode(passphraseWrappedBytes),
-                recoveryNonce = encode(recoveryNonceBytes),
-                recoveryWrappedMasterKey = encode(recoveryWrappedBytes)
+                recoveryNonce = QuestionAnswerRecovery.MANIFEST_MARKER,
+                recoveryWrappedMasterKey = recoveryMetadata
             )
             success = true
-            return CreatedBackupKey(manifest, masterKey, recoveryCode)
+            return CreatedBackupKey(manifest, masterKey)
         } finally {
             salt.fill(0)
-            recoveryKey.fill(0)
             passphraseKey?.fill(0)
             passphraseNonce?.fill(0)
             passphraseWrapped?.fill(0)
-            recoveryNonce?.fill(0)
-            recoveryWrapped?.fill(0)
             if (!success) masterKey.fill(0)
         }
     }
@@ -162,22 +158,33 @@ object BackupCrypto {
         }
     }
 
-    fun unlockWithRecoveryCode(manifest: BackupKeyManifest, recoveryCode: String): ByteArray {
+    fun recoveryQuestions(manifest: BackupKeyManifest): List<BackupRecoveryPrompt> =
+        QuestionAnswerRecovery.questions(manifest)
+
+    fun unlockWithRecoveryAnswers(
+        manifest: BackupKeyManifest,
+        answers: Map<Int, CharArray>
+    ): ByteArray {
         require(manifest.formatVersion == FORMAT_VERSION) { "This backup key version is not supported." }
-        val key = decodeRecoveryCode(recoveryCode)
-        var nonce: ByteArray? = null
-        var wrappedMasterKey: ByteArray? = null
-        return try {
-            val nonceBytes = decode(manifest.recoveryNonce)
-            nonce = nonceBytes
-            val wrappedBytes = decode(manifest.recoveryWrappedMasterKey)
-            wrappedMasterKey = wrappedBytes
-            unwrap(key, nonceBytes, wrappedBytes)
-        } finally {
-            key.fill(0)
-            nonce?.fill(0)
-            wrappedMasterKey?.fill(0)
-        }
+        return QuestionAnswerRecovery.unlock(manifest, answers)
+    }
+
+    fun hasRecoveryQuestions(manifest: BackupKeyManifest): Boolean =
+        QuestionAnswerRecovery.supports(manifest)
+
+    fun rewrapRecoveryQuestions(
+        manifest: BackupKeyManifest,
+        masterKey: ByteArray,
+        questions: List<BackupRecoveryQuestion>,
+        now: Long = System.currentTimeMillis()
+    ): BackupKeyManifest {
+        require(masterKey.size == MASTER_KEY_BYTES) { "The backup key is invalid." }
+        val recoveryMetadata = QuestionAnswerRecovery.create(masterKey, manifest.keyId, questions)
+        return manifest.copy(
+            updatedAt = now,
+            recoveryNonce = QuestionAnswerRecovery.MANIFEST_MARKER,
+            recoveryWrappedMasterKey = recoveryMetadata
+        )
     }
 
     fun rewrapPassphrase(
@@ -186,7 +193,9 @@ object BackupCrypto {
         passphrase: CharArray,
         now: Long = System.currentTimeMillis()
     ): BackupKeyManifest {
-        require(passphrase.size >= 12) { "Use at least 12 characters for the backup passphrase." }
+        require(passphrase.size in MIN_PASSPHRASE_LENGTH..MAX_PASSPHRASE_LENGTH) {
+            "Use a backup passphrase from 6 to 18 characters."
+        }
         require(masterKey.size == MASTER_KEY_BYTES)
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         var key: ByteArray? = null
@@ -209,34 +218,6 @@ object BackupCrypto {
         } finally {
             salt.fill(0)
             key?.fill(0)
-            nonce?.fill(0)
-            wrapped?.fill(0)
-        }
-    }
-
-    fun rewrapRecoveryCode(
-        manifest: BackupKeyManifest,
-        masterKey: ByteArray,
-        recoveryCode: String,
-        now: Long = System.currentTimeMillis()
-    ): BackupKeyManifest {
-        require(masterKey.size == MASTER_KEY_BYTES)
-        val key = decodeRecoveryCode(recoveryCode)
-        var nonce: ByteArray? = null
-        var wrapped: ByteArray? = null
-        try {
-            val result = wrap(key, masterKey)
-            val nonceBytes = result.first
-            val wrappedBytes = result.second
-            nonce = nonceBytes
-            wrapped = wrappedBytes
-            return manifest.copy(
-                updatedAt = now,
-                recoveryNonce = encode(nonceBytes),
-                recoveryWrappedMasterKey = encode(wrappedBytes)
-            )
-        } finally {
-            key.fill(0)
             nonce?.fill(0)
             wrapped?.fill(0)
         }
@@ -381,23 +362,38 @@ object BackupCrypto {
             require(it.formatVersion == FORMAT_VERSION) { "This backup format version is not supported." }
         }
 
-    fun saveLocalKey(context: Context, masterKey: ByteArray, recoveryCode: String) {
+    fun saveLocalKey(context: Context, masterKey: ByteArray) {
         require(masterKey.size == MASTER_KEY_BYTES)
-        val recoveryBytes = recoveryCode.toByteArray(Charsets.UTF_8)
         var wrappedMaster: ByteArray? = null
-        var wrappedCode: ByteArray? = null
         try {
             wrappedMaster = encryptLocal(masterKey)
-            wrappedCode = encryptLocal(recoveryBytes)
             check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE).edit()
                 .putString(LOCAL_MASTER_KEY, encode(wrappedMaster))
-                .putString(LOCAL_RECOVERY_CODE, encode(wrappedCode))
-                .commit()) { "Could not safely save local backup recovery data." }
+                .remove("wrapped_recovery_code")
+                .commit()) { "Could not safely save the local backup key." }
         } finally {
-            recoveryBytes.fill(0)
             wrappedMaster?.fill(0)
-            wrappedCode?.fill(0)
         }
+    }
+
+    fun saveLocalMasterKey(context: Context, masterKey: ByteArray) {
+        require(masterKey.size == MASTER_KEY_BYTES)
+        var wrappedMaster: ByteArray? = null
+        try {
+            wrappedMaster = encryptLocal(masterKey)
+            check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE).edit()
+                .putString(LOCAL_MASTER_KEY, encode(wrappedMaster))
+                .remove("wrapped_recovery_code")
+                .commit()) { "Could not safely save local backup key." }
+        } finally {
+            wrappedMaster?.fill(0)
+        }
+    }
+
+    fun removeLocalMasterKey(context: Context) {
+        check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE)
+            .edit().remove(LOCAL_MASTER_KEY).commit()) { "Could not remove the local backup key." }
+        BackupPassphraseReminderScheduler.refresh(context)
     }
 
     fun hasLocalMasterKey(context: Context): Boolean =
@@ -407,20 +403,9 @@ object BackupCrypto {
         context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE)
             .getString(LOCAL_MASTER_KEY, null)?.let { decryptLocal(decode(it)) }
 
-    fun loadLocalRecoveryCode(context: Context): String? =
-        context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE)
-            .getString(LOCAL_RECOVERY_CODE, null)?.let { encrypted ->
-                val bytes = decryptLocal(decode(encrypted))
-                try {
-                    bytes.toString(Charsets.UTF_8)
-                } finally {
-                    bytes.fill(0)
-                }
-            }
-
     fun clearLocalKeys(context: Context) {
         check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE)
-            .edit().remove(LOCAL_MASTER_KEY).remove(LOCAL_RECOVERY_CODE).commit()) {
+            .edit().remove(LOCAL_MASTER_KEY).remove("wrapped_recovery_code").commit()) {
             "Could not remove local backup key material."
         }
         BackupPassphraseReminderScheduler.refresh(context)
@@ -457,15 +442,6 @@ object BackupCrypto {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_BITS, nonce))
         return cipher.doFinal(ciphertext)
-    }
-
-    private fun decodeRecoveryCode(code: String): ByteArray {
-        val decoded = Base64.getUrlDecoder().decode(code)
-        if (decoded.size != MASTER_KEY_BYTES) {
-            decoded.fill(0)
-            throw IllegalArgumentException("The recovery code is invalid.")
-        }
-        return decoded
     }
 
     private fun gzip(bytes: ByteArray): ByteArray =

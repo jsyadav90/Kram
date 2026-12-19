@@ -21,16 +21,19 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -82,9 +85,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offline.reminder.data.*
+import com.offline.reminder.backup.BackupInstallFlow
 import com.offline.reminder.backup.BackupRestoreSettings
 import com.offline.reminder.security.AppLockManager
+import com.offline.reminder.security.AppLockSettingsPage
+import com.offline.reminder.security.AppLockSettingsPasswordDialog
 import com.offline.reminder.security.AppLockSession
+import com.offline.reminder.security.AppLockUnlockScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -171,7 +178,7 @@ object AppPreferencesState {
     private fun ringingUntilKey(reminderId: Long) = "$RINGING_UNTIL_PREFIX$reminderId"
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -332,100 +339,56 @@ fun OfflineReminderTheme(content: @Composable () -> Unit) {
 private fun AppLockGate(content: @Composable () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
-    var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var checking by remember { mutableStateOf(false) }
+    val resetLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                val reset = withContext(Dispatchers.IO) {
+                    runCatching { AppLockManager.resetAfterDeviceCredential(context) }
+                }
+                reset.fold(
+                    onSuccess = { AppLockSession.unlock() },
+                    onFailure = { failure ->
+                        error = failure.message ?: "Could not reset App Lock."
+                    }
+                )
+            }
+        } else {
+            error = "Device authentication was cancelled. App Lock is still enabled."
+        }
+    }
+
+    fun resetWithDeviceCredential() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            error = "Set a secure screen lock in Android settings before resetting App Lock."
+            return
+        }
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            "Confirm device identity",
+            "Verify your device screen lock to reset Kram App Lock."
+        )
+        if (intent == null) {
+            error = "Device credential verification is unavailable on this device."
+        } else {
+            resetLauncher.launch(intent)
+        }
+    }
 
     if (AppLockSession.unlocked) {
         content()
     } else {
-        Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
-            Column(
-                Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(16.dp))
-                Text("Unlock Kram", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Enter your app lock password to view your reminders.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; error = null },
-                    label = { Text("Password") },
-                    singleLine = true,
-                    enabled = !checking,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    enabled = password.isNotEmpty() && !checking,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        val candidate = password.toCharArray()
-                        checking = true
-                        error = null
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                try {
-                                    Result.success(AppLockManager.verify(context, candidate))
-                                } catch (failure: Exception) {
-                                    Result.failure(failure)
-                                } finally {
-                                    candidate.fill('\u0000')
-                                }
-                            }
-                            checking = false
-                            password = ""
-                            result.fold(
-                                onSuccess = { valid ->
-                                    if (valid) AppLockSession.unlock()
-                                    else error = "That password is incorrect."
-                                },
-                                onFailure = { failure ->
-                                    error = failure.message ?: "Could not verify the app lock credential."
-                                }
-                            )
-                        }
-                    }
-                ) {
-                    if (checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Text("Unlock")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RestoreIntroductionScreen(
-    onStartFresh: () -> Unit,
-    onRestore: () -> Unit
-) {
-    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text("Welcome to Kram", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "Do you have an existing Kram backup? You can restore your previous reminders and settings from Google Drive.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        AppLockUnlockScreen(
+            onUnlock = { AppLockSession.unlock() },
+            onForgotPassword = ::resetWithDeviceCredential
+        )
+        error?.let { message ->
+            AlertDialog(
+                onDismissRequest = { error = null },
+                title = { Text("App Lock") },
+                text = { Text(message) },
+                confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } }
             )
-            Spacer(Modifier.height(24.dp))
-            Button(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text("Restore Backup") }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onStartFresh, modifier = Modifier.fillMaxWidth()) { Text("Start Fresh") }
         }
     }
 }
@@ -461,17 +424,22 @@ fun AppContent(vm: ReminderViewModel? = null) {
     val ringingReminders = reminderList.filter { it.id in ringingIds && !it.completed }
 
     if (showRestoreIntroduction) {
-        RestoreIntroductionScreen(
+        BackupInstallFlow(
+            context = context,
             onStartFresh = {
                 settingsPreferences.edit().putString("restore_onboarding_decision", "START_FRESH").apply()
                 showRestoreIntroduction = false
             },
-            onRestore = {
+            onRestoreComplete = {
                 settingsPreferences.edit().putString("restore_onboarding_decision", "RESTORE_SELECTED").apply()
                 showRestoreIntroduction = false
-                destination = "Settings"
-                settingsCategory = "Data & storage"
-                destinationHistory.clear()
+                AppPreferencesState.darkMode.value = settingsPreferences.getBoolean("dark", false)
+                AppPreferencesState.use24Hour.value = settingsPreferences.getBoolean("24h", false)
+                AppPreferencesState.fontScale.floatValue = settingsPreferences.getFloat("font_scale", 1f)
+                AppPreferencesState.datePattern.value =
+                    settingsPreferences.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
+                AppPreferencesState.startOfWeek.intValue =
+                    settingsPreferences.getInt("start_of_week", DayOfWeek.SUNDAY.value)
             }
         )
         return
@@ -1672,6 +1640,8 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     var appLockEnabled by remember { mutableStateOf(AppLockManager.isEnabled(context)) }
     var appLockTimeout by remember { mutableIntStateOf(AppLockManager.timeoutMinutes(context)) }
     var appLockDialog by remember { mutableStateOf<AppLockDialogMode?>(null) }
+    var showAppLockSettingsPage by remember { mutableStateOf(false) }
+    var showAppLockSettingsAuth by remember { mutableStateOf(false) }
     var disableConfirmationPassword by remember { mutableStateOf<CharArray?>(null) }
     var securityMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -1687,8 +1657,10 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                 resetResult.fold(
                     onSuccess = {
                         appLockEnabled = false
+                        showAppLockSettingsPage = false
+                        showAppLockSettingsAuth = false
                         AppLockSession.unlock()
-                        securityMessage = "App Lock was reset. Your reminders and backups were not deleted."
+                        securityMessage = "App Lock was reset. Turn it on again to set a new App Password. Your reminders and backups were not deleted."
                     },
                     onFailure = { failure ->
                         securityMessage = failure.message ?: "Could not reset App Lock."
@@ -1698,6 +1670,34 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
         } else {
             securityMessage = "Device authentication was cancelled. App Lock is still enabled."
         }
+    }
+
+    fun resetAppLockWithDeviceCredential() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            securityMessage = "Set a secure screen lock in Android settings before resetting App Lock."
+            return
+        }
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            "Confirm device identity",
+            "Verify your device screen lock to reset Kram App Lock."
+        )
+        if (intent == null) {
+            securityMessage = "Device credential verification is unavailable on this device."
+        } else {
+            appLockResetLauncher.launch(intent)
+        }
+    }
+
+    fun openAppLockSettings() {
+        if (!appLockEnabled) return
+        if (AppLockManager.hasPassword(context)) showAppLockSettingsAuth = true
+        else showAppLockSettingsPage = true
+    }
+
+    fun closeAppLockSettings() {
+        showAppLockSettingsPage = false
+        if (!AppLockManager.hasPassword(context)) appLockEnabled = false
     }
 
     val ringtonePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -1776,6 +1776,24 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
         }
     }
 
+    if (showAppLockSettingsPage) {
+        BackHandler(onBack = ::closeAppLockSettings)
+        AppLockSettingsPage(
+            timeoutMinutes = appLockTimeout,
+            onTimeoutChange = { minutes ->
+                try {
+                    AppLockManager.setTimeoutMinutes(context, minutes)
+                    appLockTimeout = minutes
+                } catch (failure: Exception) {
+                    securityMessage = failure.message ?: "Could not save the lock timeout."
+                }
+            },
+            onBack = { showAppLockSettingsPage = false },
+            onForgotPassword = ::resetAppLockWithDeviceCredential,
+            onSetupCancelled = ::closeAppLockSettings,
+            onMessage = { securityMessage = it }
+        )
+    } else {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (selectedCategory == null) {
             val categories = listOf(
@@ -1941,56 +1959,39 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
         if (selectedCategory == "Security & Privacy") {
             item {
                 SettingsCard("App Lock") {
-                    SettingsToggle("App Lock", appLockEnabled) { enabled ->
-                        appLockDialog = if (enabled) AppLockDialogMode.ENABLE else AppLockDialogMode.DISABLE
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "App Lock",
+                            modifier = Modifier.weight(1f).clickable(enabled = appLockEnabled) {
+                                openAppLockSettings()
+                            }
+                        )
+                        Switch(
+                            checked = appLockEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    appLockEnabled = true
+                                    if (AppLockManager.hasPassword(context)) {
+                                        showAppLockSettingsAuth = true
+                                    } else {
+                                        showAppLockSettingsPage = true
+                                    }
+                                } else {
+                                    appLockDialog = AppLockDialogMode.DISABLE
+                                }
+                            },
+                            modifier = Modifier.semantics { contentDescription = "App Lock" }
+                        )
                     }
                     Text(
-                        "Protect Kram with a password. The password is never stored; a salted PBKDF2 verifier is encrypted with an Android Keystore key.",
+                        "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (appLockEnabled) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("Lock again", style = MaterialTheme.typography.labelLarge)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0 to "Immediately", 1 to "1 min", 5 to "5 min", 15 to "15 min").forEach { (minutes, label) ->
-                                FilterChip(
-                                    selected = appLockTimeout == minutes,
-                                    onClick = {
-                                        try {
-                                            AppLockManager.setTimeoutMinutes(context, minutes)
-                                            appLockTimeout = minutes
-                                        } catch (failure: Exception) {
-                                            securityMessage = failure.message ?: "Could not save the lock timeout."
-                                        }
-                                    },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { appLockDialog = AppLockDialogMode.CHANGE },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Change App Lock Password") }
-                        TextButton(
-                            onClick = {
-                                val keyguard = context.getSystemService(KeyguardManager::class.java)
-                                if (keyguard == null || !keyguard.isDeviceSecure) {
-                                    securityMessage = "Set a secure screen lock in Android settings before resetting App Lock."
-                                } else {
-                                    val intent = keyguard.createConfirmDeviceCredentialIntent(
-                                        "Confirm device identity",
-                                        "Verify your device screen lock to reset Kram App Lock."
-                                    )
-                                    if (intent == null) {
-                                        securityMessage = "Device credential verification is unavailable on this device."
-                                    } else {
-                                        appLockResetLauncher.launch(intent)
-                                    }
-                                }
-                            }
-                        ) { Text("Forgot password?") }
-                    }
                 }
             }
             item {
@@ -2001,6 +2002,18 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                 }
             }
         }
+    }
+    }
+
+    if (showAppLockSettingsAuth) {
+        AppLockSettingsPasswordDialog(
+            onDismiss = { showAppLockSettingsAuth = false },
+            onForgotPassword = ::resetAppLockWithDeviceCredential,
+            onVerified = {
+                showAppLockSettingsAuth = false
+                showAppLockSettingsPage = true
+            }
+        )
     }
 
     appLockDialog?.let { mode ->
@@ -2202,6 +2215,15 @@ internal fun isFutureSchedule(scheduledAt: Long, now: Long = System.currentTimeM
 internal fun clockDialLabelAngle(mode: String, index: Int, use24Hour: Boolean): Float =
     if (mode == "MINUTE") index * 30f else index * if (use24Hour) 15f else 30f
 
+internal fun clockDialSelection(mode: String, angleDegrees: Float, use24Hour: Boolean): Int =
+    if (mode == "HOUR") {
+        val step = if (use24Hour) 15f else 30f
+        val count = if (use24Hour) 24 else 12
+        ((round(angleDegrees / step).toInt() % count) + count) % count
+    } else {
+        ((round(angleDegrees / 6f).toInt() % 60) + 60) % 60
+    }
+
 internal fun parseManualTime(text: String, use24Hour: Boolean): Pair<Int, Int>? {
     val clean = text.trim().uppercase(Locale.US)
     return if (use24Hour) {
@@ -2237,25 +2259,43 @@ fun ClockDial(
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val surface = MaterialTheme.colorScheme.surface
-    Canvas(Modifier.fillMaxWidth().height(280.dp).pointerInput(mode, use24Hour, timeState.hour, timeState.minute) {
-        detectTapGestures { offset ->
+    val latestOnTimeSelected by rememberUpdatedState(onTimeSelected)
+    val latestOnHourSelected by rememberUpdatedState(onHourSelected)
+    Canvas(Modifier.fillMaxWidth().height(280.dp).pointerInput(mode, use24Hour, period) {
+        fun updateFromPosition(offset: androidx.compose.ui.geometry.Offset) {
             val centerX = size.width / 2f
             val centerY = size.height / 2f
             val angle = ((atan2(offset.y - centerY, offset.x - centerX) * 180f / PI.toFloat()) + 90f + 360f) % 360f
             if (mode == "HOUR") {
-                val selected = (round(angle / if (use24Hour) 15f else 30f).toInt()) % (if (use24Hour) 24 else 12)
+                val selected = clockDialSelection(mode, angle, use24Hour)
                 timeState.hour = if (use24Hour) selected else (selected % 12) + if (period == "PM") 12 else 0
-                onTimeSelected(timeState.hour, timeState.minute)
-                onHourSelected()
+                latestOnTimeSelected(timeState.hour, timeState.minute)
             } else {
-                timeState.minute = (round(angle / 6f).toInt()) % 60
-                onTimeSelected(timeState.hour, timeState.minute)
+                timeState.minute = clockDialSelection(mode, angle, use24Hour)
+                latestOnTimeSelected(timeState.hour, timeState.minute)
+            }
+        }
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val dragStart = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                change.consume()
+            }
+            if (dragStart == null) {
+                updateFromPosition(down.position)
+                if (mode == "HOUR") latestOnHourSelected()
+            } else {
+                updateFromPosition(dragStart.position)
+                drag(dragStart.id) { change ->
+                    updateFromPosition(change.position)
+                    change.consume()
+                }
+                if (mode == "HOUR") latestOnHourSelected()
             }
         }
     }) {
         val centerX = size.width / 2f
         val centerY = size.height / 2f
-        val radius = size.minDimension / 2f - 26.dp.toPx()
+        val radius = size.minDimension / 2f - 14.dp.toPx()
         drawCircle(color = surface)
         drawCircle(color = primary.copy(alpha = 0.10f), radius = radius)
 
@@ -2293,7 +2333,8 @@ fun ClockDial(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ManualTimeDialog(initial: ZonedDateTime, use24Hour: Boolean, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
+fun ManualTimeDialog(initial: ZonedDateTime, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
+    val use24Hour = true
     val timeState = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = use24Hour)
     var hourValue by remember { mutableStateOf(TextFieldValue(if (use24Hour) "%02d".format(timeState.hour) else (timeState.hour % 12).let { if (it == 0) 12 else it }.toString())) }
     var minuteValue by remember { mutableStateOf(TextFieldValue("%02d".format(timeState.minute))) }
@@ -3336,7 +3377,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
         )
     }
     if (showTime) {
-        ManualTimeDialog(initial = dateTime, use24Hour = use24Hour, onDismiss = { showTime = false }, onConfirm = { hour, minute -> dateTime = setManualTimeAtMinutePrecision(dateTime, hour, minute); timeError = false; showTime = false })
+        ManualTimeDialog(initial = dateTime, onDismiss = { showTime = false }, onConfirm = { hour, minute -> dateTime = setManualTimeAtMinutePrecision(dateTime, hour, minute); timeError = false; showTime = false })
     }
     if (showDueDate) {
         MintDatePickerDialog(
@@ -3351,7 +3392,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
     }
     if (showDueTime) {
         val initialDueTime = dueDateTime ?: dateTime.withHour(18).withMinute(0)
-        ManualTimeDialog(initial = initialDueTime, use24Hour = use24Hour, onDismiss = { showDueTime = false }, onConfirm = { hour, minute -> dueDateTime = setManualTimeAtMinutePrecision(initialDueTime, hour, minute); showDueTime = false })
+        ManualTimeDialog(initial = initialDueTime, onDismiss = { showDueTime = false }, onConfirm = { hour, minute -> dueDateTime = setManualTimeAtMinutePrecision(initialDueTime, hour, minute); showDueTime = false })
     }
     if (showRepeatEndDate) {
         val initialEndDate = repeatUntil?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: dateTime.toLocalDate().plusMonths(1)

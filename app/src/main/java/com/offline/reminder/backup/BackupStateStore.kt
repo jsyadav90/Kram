@@ -1,113 +1,125 @@
 package com.offline.reminder.backup
 
 import android.content.Context
-import androidx.work.Constraints
+import android.net.Uri
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.workDataOf
+import java.time.Duration
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 object BackupStateStore {
     private const val PREFERENCES = "backup_state"
+    private const val BACKUP_ENABLED = "backup_enabled"
     private const val AUTO_ENABLED = "automatic_backup_enabled"
     private const val FREQUENCY = "backup_frequency"
-    private const val NETWORK_POLICY = "backup_network_policy"
-    private const val ACCOUNT_EMAIL = "account_email"
-    private const val VAULT_ACCOUNT_EMAIL = "vault_account_email"
-    private const val PENDING_VAULT_ACCOUNT_EMAIL = "pending_vault_account_email"
+    private const val SCHEDULE_HOUR = "backup_schedule_hour"
+    private const val SCHEDULE_MINUTE = "backup_schedule_minute"
+    private const val WEEKLY_DAY = "backup_weekly_day"
+    private const val MONTHLY_DATE = "backup_monthly_date"
+    private const val FOLDER_URI = "local_backup_folder_uri"
     private const val KEY_MANIFEST = "key_manifest"
-    private const val MANIFEST_UPLOADED = "key_manifest_uploaded"
     private const val STATUS = "backup_status"
     private const val LAST_ATTEMPT = "last_attempt_at"
     private const val LAST_SUCCESS = "last_success_at"
     private const val LAST_ERROR = "last_error"
     private const val LAST_SIZE = "last_backup_size"
-    private const val LAST_BACKUP_ID = "last_backup_id"
     private const val PASSPHRASE_REMINDER_ENABLED = "passphrase_reminder_enabled"
 
+    fun backupEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(BACKUP_ENABLED, automaticEnabled(context))
     fun automaticEnabled(context: Context): Boolean = prefs(context).getBoolean(AUTO_ENABLED, false)
-    fun frequency(context: Context): String = prefs(context).getString(FREQUENCY, "WEEKLY") ?: "WEEKLY"
-    fun networkPolicy(context: Context): String = prefs(context).getString(NETWORK_POLICY, "ANY") ?: "ANY"
-    fun accountEmail(context: Context): String? = prefs(context).getString(ACCOUNT_EMAIL, null)
-    fun vaultAccountEmail(context: Context): String? = prefs(context).getString(VAULT_ACCOUNT_EMAIL, null)
-    fun pendingVaultAccountEmail(context: Context): String? =
-        prefs(context).getString(PENDING_VAULT_ACCOUNT_EMAIL, null)
+    fun frequency(context: Context): String =
+        when (prefs(context).getString(FREQUENCY, "IMMEDIATELY")) {
+            "ON_CHANGE" -> "IMMEDIATELY"
+            "DAILY", "WEEKLY", "MONTHLY" -> prefs(context).getString(FREQUENCY, "IMMEDIATELY")!!
+            else -> "IMMEDIATELY"
+        }
+    fun scheduleHour(context: Context): Int = prefs(context).getInt(SCHEDULE_HOUR, 9)
+    fun scheduleMinute(context: Context): Int = prefs(context).getInt(SCHEDULE_MINUTE, 0)
+    fun weeklyDay(context: Context): Int = prefs(context).getInt(WEEKLY_DAY, 1)
+    fun monthlyDate(context: Context): Int = prefs(context).getInt(MONTHLY_DATE, 1)
+    fun backupReady(context: Context): Boolean =
+        folderUri(context) != null && prefs(context).contains(KEY_MANIFEST) &&
+            BackupCrypto.hasLocalMasterKey(context)
+    fun folderUri(context: Context): Uri? =
+        prefs(context).getString(FOLDER_URI, null)?.let(Uri::parse)
     fun keyManifest(context: Context): BackupKeyManifest? =
         prefs(context).getString(KEY_MANIFEST, null)?.let(BackupCrypto::decodeManifest)
-    fun manifestUploaded(context: Context): Boolean = prefs(context).getBoolean(MANIFEST_UPLOADED, false)
     fun status(context: Context): String = prefs(context).getString(STATUS, "NEVER") ?: "NEVER"
     fun lastAttempt(context: Context): Long = prefs(context).getLong(LAST_ATTEMPT, 0L)
     fun lastSuccess(context: Context): Long = prefs(context).getLong(LAST_SUCCESS, 0L)
     fun lastError(context: Context): String? = prefs(context).getString(LAST_ERROR, null)
     fun lastSize(context: Context): Long = prefs(context).getLong(LAST_SIZE, 0L)
-    fun lastBackupId(context: Context): String? = prefs(context).getString(LAST_BACKUP_ID, null)
     fun passphraseReminderEnabled(context: Context): Boolean =
         prefs(context).getBoolean(PASSPHRASE_REMINDER_ENABLED, true)
+
+    fun saveFolderUri(context: Context, uri: Uri) {
+        save(context, prefs(context).edit().putString(FOLDER_URI, uri.toString()))
+        BackupScheduler.refresh(context)
+        BackupScheduler.enqueueAutomaticNow(context)
+    }
+
+    fun saveManifest(context: Context, manifest: BackupKeyManifest) {
+        save(context, prefs(context).edit().putString(KEY_MANIFEST, BackupCrypto.encodeManifest(manifest)))
+        BackupPassphraseReminderScheduler.refresh(context)
+        BackupScheduler.refresh(context)
+        BackupScheduler.enqueueAutomaticNow(context)
+    }
+
+    fun restoreManifest(context: Context, manifest: BackupKeyManifest?) {
+        val editor = prefs(context).edit()
+        if (manifest == null) editor.remove(KEY_MANIFEST)
+        else editor.putString(KEY_MANIFEST, BackupCrypto.encodeManifest(manifest))
+        save(context, editor)
+        BackupPassphraseReminderScheduler.refresh(context)
+    }
 
     fun setAutomaticEnabled(context: Context, enabled: Boolean) {
         save(context, prefs(context).edit().putBoolean(AUTO_ENABLED, enabled))
         BackupScheduler.refresh(context)
     }
 
+    fun setBackupEnabled(context: Context, enabled: Boolean) {
+        save(context, prefs(context).edit().putBoolean(BACKUP_ENABLED, enabled))
+        setAutomaticEnabled(context, enabled)
+        if (enabled) BackupScheduler.enqueueAutomaticNow(context)
+    }
+
     fun setFrequency(context: Context, frequency: String) {
-        require(frequency in setOf("ON_CHANGE", "DAILY", "WEEKLY", "MONTHLY"))
+        require(frequency in setOf("IMMEDIATELY", "DAILY", "WEEKLY", "MONTHLY"))
         save(context, prefs(context).edit().putString(FREQUENCY, frequency))
         BackupScheduler.refresh(context)
+        if (frequency == "IMMEDIATELY") BackupScheduler.enqueueAutomaticNow(context)
     }
 
-    fun setNetworkPolicy(context: Context, networkPolicy: String) {
-        require(networkPolicy in setOf("ANY", "WIFI_ONLY"))
-        save(context, prefs(context).edit().putString(NETWORK_POLICY, networkPolicy))
+    fun setScheduleTime(context: Context, hour: Int, minute: Int) {
+        require(hour in 0..23 && minute in 0..59)
+        save(context, prefs(context).edit().putInt(SCHEDULE_HOUR, hour).putInt(SCHEDULE_MINUTE, minute))
         BackupScheduler.refresh(context)
     }
 
-    fun saveAccount(context: Context, email: String) {
-        require(email.isNotBlank())
-        save(context, prefs(context).edit().putString(ACCOUNT_EMAIL, email))
-    }
-
-    fun disconnectAccount(context: Context) {
-        save(context, prefs(context).edit().remove(ACCOUNT_EMAIL).putBoolean(AUTO_ENABLED, false))
+    fun setWeeklyDay(context: Context, day: Int) {
+        require(day in 1..7)
+        save(context, prefs(context).edit().putInt(WEEKLY_DAY, day))
         BackupScheduler.refresh(context)
-        setStatus(context, "AUTH_REQUIRED", "Reconnect a Google account to create or restore cloud backups.")
     }
 
-    fun saveManifest(context: Context, manifest: BackupKeyManifest) {
-        save(
-            context,
-            prefs(context).edit()
-                .putString(KEY_MANIFEST, BackupCrypto.encodeManifest(manifest))
-                .putBoolean(MANIFEST_UPLOADED, false)
-        )
-        BackupPassphraseReminderScheduler.refresh(context)
+    fun setMonthlyDate(context: Context, date: Int) {
+        require(date in 1..31)
+        save(context, prefs(context).edit().putInt(MONTHLY_DATE, date))
+        BackupScheduler.refresh(context)
     }
 
     fun setPassphraseReminderEnabled(context: Context, enabled: Boolean) {
         save(context, prefs(context).edit().putBoolean(PASSPHRASE_REMINDER_ENABLED, enabled))
         BackupPassphraseReminderScheduler.refresh(context)
-    }
-
-    fun clearManifest(context: Context) {
-        save(context, prefs(context).edit().remove(KEY_MANIFEST).remove(MANIFEST_UPLOADED))
-    }
-
-    fun markManifestUploaded(context: Context, email: String) {
-        save(
-            context,
-            prefs(context).edit()
-                .putBoolean(MANIFEST_UPLOADED, true)
-                .putString(VAULT_ACCOUNT_EMAIL, email)
-                .remove(PENDING_VAULT_ACCOUNT_EMAIL)
-        )
-    }
-
-    fun setPendingVaultAccount(context: Context, email: String) {
-        require(email.isNotBlank())
-        save(context, prefs(context).edit().putString(PENDING_VAULT_ACCOUNT_EMAIL, email))
     }
 
     fun setStatus(context: Context, status: String, error: String? = null) {
@@ -126,13 +138,12 @@ object BackupStateStore {
         )
     }
 
-    fun markSuccess(context: Context, backupId: String, size: Long) {
+    fun markSuccess(context: Context, size: Long) {
         save(
             context,
             prefs(context).edit()
                 .putLong(LAST_SUCCESS, System.currentTimeMillis())
                 .putLong(LAST_SIZE, size)
-                .putString(LAST_BACKUP_ID, backupId)
                 .putString(STATUS, "SUCCESS")
                 .remove(LAST_ERROR)
         )
@@ -145,54 +156,115 @@ object BackupStateStore {
     }
 }
 
+internal fun nextScheduledTime(
+    now: ZonedDateTime,
+    frequency: String,
+    hour: Int,
+    minute: Int,
+    weeklyDay: Int,
+    monthlyDate: Int
+): ZonedDateTime {
+    require(hour in 0..23 && minute in 0..59)
+    require(weeklyDay in 1..7 && monthlyDate in 1..31)
+    val time = LocalTime.of(hour, minute)
+    val today = now.toLocalDate()
+    return when (frequency) {
+        "DAILY" -> {
+            val candidate = today.atTime(time).atZone(now.zone)
+            if (candidate.isAfter(now)) candidate else candidate.plusDays(1)
+        }
+        "WEEKLY" -> {
+            val daysUntil = (weeklyDay - now.dayOfWeek.value + 7) % 7
+            val candidate = today.plusDays(daysUntil.toLong()).atTime(time).atZone(now.zone)
+            if (candidate.isAfter(now)) candidate else candidate.plusDays(7)
+        }
+        "MONTHLY" -> {
+            val month = YearMonth.from(today)
+            val candidate = month.atDay(monthlyDate.coerceAtMost(month.lengthOfMonth()))
+                .atTime(time).atZone(now.zone)
+            if (candidate.isAfter(now)) candidate else {
+                val nextMonth = month.plusMonths(1)
+                nextMonth.atDay(monthlyDate.coerceAtMost(nextMonth.lengthOfMonth()))
+                    .atTime(time).atZone(now.zone)
+            }
+        }
+        else -> throw IllegalArgumentException("Unsupported backup frequency.")
+    }
+}
+
 object BackupScheduler {
-    private const val PERIODIC_NAME = "kram-automatic-backup"
+    private const val SCHEDULED_NAME = "kram-scheduled-backup"
     private const val CHANGE_NAME = "kram-change-backup"
     private const val MANUAL_NAME = "kram-manual-backup"
 
     fun refresh(context: Context) {
         val workManager = WorkManager.getInstance(context)
-        workManager.cancelUniqueWork(PERIODIC_NAME)
+        workManager.cancelUniqueWork(SCHEDULED_NAME)
         workManager.cancelUniqueWork(CHANGE_NAME)
-        if (!BackupStateStore.automaticEnabled(context)) return
-
-        val interval = when (BackupStateStore.frequency(context)) {
-            "DAILY" -> 1L to TimeUnit.DAYS
-            "MONTHLY" -> 30L to TimeUnit.DAYS
-            else -> 7L to TimeUnit.DAYS
+        if (BackupStateStore.backupEnabled(context) &&
+            BackupStateStore.automaticEnabled(context) &&
+            BackupStateStore.backupReady(context) &&
+            BackupStateStore.frequency(context) != "IMMEDIATELY"
+        ) {
+            enqueueNextScheduled(context)
         }
-
-        if (BackupStateStore.frequency(context) == "ON_CHANGE") return
-        val request = PeriodicWorkRequestBuilder<BackupWorker>(interval.first, interval.second)
-            .setConstraints(constraints(context, overrideNetworkPolicy = false))
-            .setInputData(workDataOf(BackupWorker.INPUT_AUTOMATIC to true))
-            .build()
-        workManager.enqueueUniquePeriodicWork(PERIODIC_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
     fun enqueueForChange(context: Context) {
-        if (!BackupStateStore.automaticEnabled(context) || BackupStateStore.frequency(context) != "ON_CHANGE") return
+        if (!BackupStateStore.backupEnabled(context) ||
+            !BackupStateStore.automaticEnabled(context) ||
+            !BackupStateStore.backupReady(context) ||
+            BackupStateStore.frequency(context) != "IMMEDIATELY"
+        ) return
+        enqueueAutomaticNow(context)
+    }
+
+    fun enqueueAutomaticNow(context: Context) {
+        if (!BackupStateStore.backupEnabled(context) ||
+            !BackupStateStore.automaticEnabled(context) ||
+            !BackupStateStore.backupReady(context)
+        ) return
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
-            .setInitialDelay(2, TimeUnit.MINUTES)
-            .setConstraints(constraints(context, overrideNetworkPolicy = false))
-            .setInputData(workDataOf(BackupWorker.INPUT_AUTOMATIC to true))
+            .setInputData(androidx.work.workDataOf(BackupWorker.INPUT_AUTOMATIC to true))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(CHANGE_NAME, ExistingWorkPolicy.REPLACE, request)
     }
 
-    fun enqueueManual(context: Context, overrideNetworkPolicy: Boolean = false) {
+    fun enqueueNextScheduled(context: Context) {
+        if (!BackupStateStore.backupEnabled(context) ||
+            !BackupStateStore.automaticEnabled(context) ||
+            !BackupStateStore.backupReady(context)
+        ) return
+        val frequency = BackupStateStore.frequency(context)
+        if (frequency == "IMMEDIATELY") return
+
+        val zone = ZoneId.systemDefault()
+        val now = ZonedDateTime.now(zone)
+        val next = nextScheduledTime(
+            now,
+            frequency,
+            BackupStateStore.scheduleHour(context),
+            BackupStateStore.scheduleMinute(context),
+            BackupStateStore.weeklyDay(context),
+            BackupStateStore.monthlyDate(context)
+        )
+        val delay = Duration.between(now, next).toMillis().coerceAtLeast(0L)
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
-            .setConstraints(constraints(context, overrideNetworkPolicy))
-            .setInputData(workDataOf(BackupWorker.INPUT_AUTOMATIC to false))
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .setInputData(androidx.work.workDataOf(BackupWorker.INPUT_AUTOMATIC to true))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(MANUAL_NAME, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            SCHEDULED_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        )
     }
 
-    private fun constraints(context: Context, overrideNetworkPolicy: Boolean): Constraints {
-        val requiresUnmetered = !overrideNetworkPolicy && BackupStateStore.networkPolicy(context) == "WIFI_ONLY"
-        return Constraints.Builder()
-            .setRequiredNetworkType(if (requiresUnmetered) NetworkType.UNMETERED else NetworkType.CONNECTED)
+    fun enqueueManual(context: Context) {
+        val request = OneTimeWorkRequestBuilder<BackupWorker>()
+            .setInputData(androidx.work.workDataOf(BackupWorker.INPUT_AUTOMATIC to false))
             .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(MANUAL_NAME, ExistingWorkPolicy.REPLACE, request)
     }
 }
 
