@@ -41,6 +41,26 @@ class ManualTimeTest {
         assertEquals(59, clockDialSelection("MINUTE", 354f, true))
     }
 
+    @Test fun twentyFourHourDialUsesSeparateOuterAndInnerRings() {
+        assertEquals(0, clockDialHourForRing(0f, innerRing = false))
+        assertEquals(11, clockDialHourForRing(330f, innerRing = false))
+        assertEquals(12, clockDialHourForRing(0f, innerRing = true))
+        assertEquals(23, clockDialHourForRing(330f, innerRing = true))
+    }
+
+    @Test fun pmHoursDisplayAsOneThroughElevenOnTheDial() {
+        assertEquals(0, clockDialDisplayHour(0))
+        assertEquals(12, clockDialDisplayHour(12))
+        assertEquals(1, clockDialDisplayHour(13))
+        assertEquals(2, clockDialDisplayHour(14))
+        assertEquals(11, clockDialDisplayHour(23))
+    }
+
+    @Test fun clockHandAnimatesAcrossZeroByTheShortestDirection() {
+        assertEquals(360f, shortestClockHandTarget(350f, 0f))
+        assertEquals(-10f, shortestClockHandTarget(10f, 350f))
+    }
+
     @Test fun selectedTimeDropsSecondsAndNanoseconds() {
         val initial = ZonedDateTime.parse("2026-12-11T17:49:37.123456789+05:30[Asia/Kolkata]")
         val selected = setManualTimeAtMinutePrecision(initial, 17, 56)

@@ -18,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -79,6 +80,9 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -2043,9 +2047,9 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                                 openAppLockSettings()
                             }
                         )
-                        SettingsInfoIcon(
-                            "App Lock",
-                            "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods."
+                        SettingsInfoButton(
+                            "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods.",
+                            title = "App Lock"
                         )
                         Switch(
                             checked = appLockEnabled,
@@ -2163,15 +2167,56 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
 }
 
 @Composable
-fun SettingsCard(title: String?, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsCard(
+    title: String?,
+    infoDescription: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
     Surface(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)) {
         Column(Modifier.padding(16.dp)) {
             if (title != null) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    infoDescription?.let { SettingsInfoButton(it) }
+                }
                 Spacer(Modifier.height(8.dp))
             }
             content()
         }
+    }
+}
+
+@Composable
+private fun SettingsLabelWithInfo(label: String, infoDescription: String) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+        SettingsInfoButton(infoDescription)
+    }
+}
+
+@Composable
+private fun SettingsInfoButton(infoDescription: String, title: String = "Information") {
+    var showInfo by remember { mutableStateOf(false) }
+    IconButton(onClick = { showInfo = true }) {
+        Icon(Icons.Default.Info, contentDescription = title)
+    }
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text(title) },
+            text = { Text(infoDescription) },
+            confirmButton = {
+                TextButton(onClick = { showInfo = false }) { Text("Close") }
+            }
+        )
     }
 }
 
@@ -2273,7 +2318,26 @@ private fun AppLockCredentialDialog(
 }
 
 @Composable
-fun SettingsToggle(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) { Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text(label); Switch(checked = checked, onCheckedChange = onChecked, modifier = Modifier.semantics { contentDescription = label }) } }
+fun SettingsToggle(
+    label: String,
+    checked: Boolean,
+    infoDescription: String? = null,
+    onChecked: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label)
+        infoDescription?.let { SettingsInfoButton(it) }
+        Spacer(Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChecked,
+            modifier = Modifier.semantics { contentDescription = label }
+        )
+    }
+}
 
 private fun formatManualTime(hour: Int, minute: Int, use24Hour: Boolean): String = if (use24Hour) {
     String.format(Locale.US, "%02d:%02d", hour, minute)
@@ -2294,6 +2358,16 @@ internal fun clockDialSelection(mode: String, angleDegrees: Float, use24Hour: Bo
     } else {
         ((round(angleDegrees / 6f).toInt() % 60) + 60) % 60
     }
+
+internal fun clockDialHourForRing(angleDegrees: Float, innerRing: Boolean): Int =
+    clockDialSelection("HOUR", angleDegrees, use24Hour = false) + if (innerRing) 12 else 0
+
+internal fun clockDialDisplayHour(hour: Int): Int = if (hour > 12) hour - 12 else hour
+
+internal fun shortestClockHandTarget(currentAngle: Float, targetAngle: Float): Float {
+    val delta = ((targetAngle - currentAngle + 540f) % 360f) - 180f
+    return currentAngle + delta
+}
 
 internal fun parseManualTime(text: String, use24Hour: Boolean): Pair<Int, Int>? {
     val clean = text.trim().uppercase(Locale.US)
@@ -2326,19 +2400,42 @@ fun ClockDial(
     onTimeSelected: (Int, Int) -> Unit,
     onHourSelected: () -> Unit
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
-    val surface = MaterialTheme.colorScheme.surface
+    val colors = MaterialTheme.colorScheme
+    val primary = colors.primary
+    val onPrimary = colors.onPrimary
+    val onSurface = colors.onSurface
+    val dialFill = colors.surfaceVariant.copy(alpha = 0.55f)
+    val ringColor = primary.copy(alpha = 0.5f)
+    val initialHandAngle = if (mode == "HOUR") timeState.hour % 12 * 30f else timeState.minute * 6f
+    val handAngle = remember { Animatable(initialHandAngle) }
     val latestOnTimeSelected by rememberUpdatedState(onTimeSelected)
     val latestOnHourSelected by rememberUpdatedState(onHourSelected)
-    Canvas(Modifier.fillMaxWidth().height(280.dp).pointerInput(mode, use24Hour, period) {
+    LaunchedEffect(mode, timeState.hour, timeState.minute) {
+        if (mode == "HOUR") {
+            val targetAngle = timeState.hour % 12 * 30f
+            handAngle.animateTo(
+                shortestClockHandTarget(handAngle.value, targetAngle),
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+    Canvas(Modifier.fillMaxWidth().height(350.dp).pointerInput(mode, use24Hour, period.takeUnless { use24Hour }) {
         fun updateFromPosition(offset: androidx.compose.ui.geometry.Offset) {
             val centerX = size.width / 2f
             val centerY = size.height / 2f
             val angle = ((atan2(offset.y - centerY, offset.x - centerX) * 180f / PI.toFloat()) + 90f + 360f) % 360f
             if (mode == "HOUR") {
-                val selected = clockDialSelection(mode, angle, use24Hour)
+                val distance = hypot(offset.x - centerX, offset.y - centerY)
+                val outerRadius = minOf(size.width, size.height).toFloat() / 2f - 18.dp.toPx()
+                val markerRadius = 18.dp.toPx()
+                val innerRadius = outerRadius - markerRadius * 2f
+                val selected = if (use24Hour) {
+                    val innerLabelRadius = innerRadius - markerRadius
+                    val outerLabelRadius = outerRadius - markerRadius
+                    clockDialHourForRing(angle, distance < (innerLabelRadius + outerLabelRadius) / 2f)
+                } else {
+                    clockDialSelection(mode, angle, use24Hour = false)
+                }
                 timeState.hour = if (use24Hour) selected else (selected % 12) + if (period == "PM") 12 else 0
                 latestOnTimeSelected(timeState.hour, timeState.minute)
             } else {
@@ -2366,22 +2463,55 @@ fun ClockDial(
     }) {
         val centerX = size.width / 2f
         val centerY = size.height / 2f
-        val radius = size.minDimension / 2f - 14.dp.toPx()
-        drawCircle(color = surface)
-        drawCircle(color = primary.copy(alpha = 0.10f), radius = radius)
+        val outerRadius = size.minDimension / 2f - 18.dp.toPx()
+        val markerRadius = 18.dp.toPx()
+        val innerRadius = outerRadius - markerRadius * 2f
+        val innerLabelsRadius = innerRadius - markerRadius
+        val outerLabelsRadius = outerRadius - markerRadius
+        val doubleHourDial = mode == "HOUR" && use24Hour
 
-        val selected = if (mode == "HOUR") {
-            if (use24Hour) timeState.hour else timeState.hour % 12
-        } else timeState.minute
-        val step = if (mode == "HOUR") (if (use24Hour) 15f else 30f) else 6f
-        val selectedAngle = (selected * step - 90f) * PI.toFloat() / 180f
-        val labelRadius = radius * 0.82f
-        val handEndX = centerX + cos(selectedAngle) * labelRadius
-        val handEndY = centerY + sin(selectedAngle) * labelRadius
-        drawLine(color = primary, start = androidx.compose.ui.geometry.Offset(centerX, centerY), end = androidx.compose.ui.geometry.Offset(handEndX, handEndY), strokeWidth = 4.dp.toPx())
-        drawCircle(color = primary, radius = 16.dp.toPx(), center = androidx.compose.ui.geometry.Offset(handEndX, handEndY))
+        drawCircle(color = dialFill, radius = outerRadius)
+        drawCircle(color = ringColor, radius = outerRadius, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        if (doubleHourDial) {
+            drawCircle(color = colors.surface, radius = innerRadius)
+            drawCircle(color = ringColor.copy(alpha = 0.85f), radius = innerRadius, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        }
+
+        val selectedAngle = if (mode == "HOUR") {
+            (handAngle.value - 90f) * PI.toFloat() / 180f
+        } else {
+            (timeState.minute * 6f - 90f) * PI.toFloat() / 180f
+        }
+        val selectedLabelRadius = if (doubleHourDial && timeState.hour >= 12) innerLabelsRadius else outerLabelsRadius
+        val handEndX = centerX + cos(selectedAngle) * selectedLabelRadius
+        val handEndY = centerY + sin(selectedAngle) * selectedLabelRadius
+        val directionX = cos(selectedAngle)
+        val directionY = sin(selectedAngle)
+        val perpendicularX = -directionY
+        val perpendicularY = directionX
+        val handBaseX = centerX + directionX * 13.dp.toPx()
+        val handBaseY = centerY + directionY * 13.dp.toPx()
+        val handPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(handBaseX + perpendicularX * 6.dp.toPx(), handBaseY + perpendicularY * 6.dp.toPx())
+            lineTo(handEndX + perpendicularX * 1.8.dp.toPx(), handEndY + perpendicularY * 1.8.dp.toPx())
+            lineTo(handEndX, handEndY)
+            lineTo(handEndX - perpendicularX * 1.8.dp.toPx(), handEndY - perpendicularY * 1.8.dp.toPx())
+            lineTo(handBaseX - perpendicularX * 6.dp.toPx(), handBaseY - perpendicularY * 6.dp.toPx())
+            close()
+        }
+        drawPath(
+            path = handPath,
+            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(primary.copy(alpha = 0.65f), primary),
+                start = androidx.compose.ui.geometry.Offset(handBaseX, handBaseY),
+                end = androidx.compose.ui.geometry.Offset(handEndX, handEndY)
+            )
+        )
+        drawCircle(color = colors.surface, radius = 19.dp.toPx(), center = androidx.compose.ui.geometry.Offset(centerX, centerY))
+        drawCircle(color = primary, radius = 15.dp.toPx(), center = androidx.compose.ui.geometry.Offset(centerX, centerY))
 
         val paint = Paint().apply {
+            isAntiAlias = true
             textAlign = Paint.Align.CENTER
             textSize = 15.dp.toPx()
             typeface = Typeface.DEFAULT_BOLD
@@ -2389,15 +2519,68 @@ fun ClockDial(
         val values = if (mode == "HOUR") {
             if (use24Hour) (0..23).toList() else listOf(12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
         } else (0..55 step 5).toList()
-        val selectedLabel = if (mode == "MINUTE") ((timeState.minute + 2) / 5 * 5) % 60
-        else if (use24Hour) timeState.hour
+        val selectedLabel = if (use24Hour) timeState.hour
         else (timeState.hour % 12).let { if (it == 0) 12 else it }
         values.forEachIndexed { index, value ->
-            val angle = (clockDialLabelAngle(mode, index, use24Hour) - 90f) * PI.toFloat() / 180f
+            val angleDegrees = if (doubleHourDial) value % 12 * 30f else clockDialLabelAngle(mode, index, use24Hour)
+            val angle = (angleDegrees - 90f) * PI.toFloat() / 180f
+            val labelRadius = if (doubleHourDial && value >= 12) innerLabelsRadius else outerLabelsRadius
             val x = centerX + cos(angle) * labelRadius
-            val y = centerY + sin(angle) * labelRadius + paint.textSize / 3f
-            paint.color = (if (value == selectedLabel) onPrimary else onSurface).toArgb()
-            drawContext.canvas.nativeCanvas.drawText(value.toString(), x, y, paint)
+            val y = centerY + sin(angle) * labelRadius
+            val canvas = drawContext.canvas.nativeCanvas
+            val displayValue = if (doubleHourDial) clockDialDisplayHour(value) else value
+            if (mode == "HOUR" && value == selectedLabel) {
+                val markerWidth = 34.dp.toPx()
+                val markerHeight = 36.dp.toPx()
+                paint.color = primary.toArgb()
+                paint.textSize = 14.dp.toPx()
+                canvas.drawRoundRect(
+                    android.graphics.RectF(
+                        x - markerWidth / 2f,
+                        y - markerHeight / 2f,
+                        x + markerWidth / 2f,
+                        y + markerHeight / 2f
+                    ),
+                    markerWidth / 2f,
+                    markerHeight / 2f,
+                    paint
+                )
+                paint.color = onPrimary.toArgb()
+                paint.textSize = 12.dp.toPx()
+                canvas.drawText("%02d".format(Locale.US, displayValue), x, y - 2.dp.toPx(), paint)
+                if (doubleHourDial) {
+                    paint.textSize = 7.dp.toPx()
+                    canvas.drawText(if (value < 12) "AM" else "PM", x, y + 12.dp.toPx(), paint)
+                }
+            } else {
+                paint.color = onSurface.toArgb()
+                paint.textSize = 15.dp.toPx()
+                val label = if (mode == "MINUTE" || use24Hour) "%02d".format(Locale.US, displayValue) else value.toString()
+                canvas.drawText(label, x, y + paint.textSize / 3f, paint)
+            }
+        }
+        if (mode == "MINUTE") {
+            val angle = (timeState.minute * 6f - 90f) * PI.toFloat() / 180f
+            val x = centerX + cos(angle) * outerLabelsRadius
+            val y = centerY + sin(angle) * outerLabelsRadius
+            val markerWidth = 34.dp.toPx()
+            val markerHeight = 36.dp.toPx()
+            val canvas = drawContext.canvas.nativeCanvas
+            paint.color = primary.toArgb()
+            canvas.drawRoundRect(
+                android.graphics.RectF(
+                    x - markerWidth / 2f,
+                    y - markerHeight / 2f,
+                    x + markerWidth / 2f,
+                    y + markerHeight / 2f
+                ),
+                markerWidth / 2f,
+                markerHeight / 2f,
+                paint
+            )
+            paint.color = onPrimary.toArgb()
+            paint.textSize = 12.dp.toPx()
+            canvas.drawText("%02d".format(Locale.US, timeState.minute), x, y + paint.textSize / 3f, paint)
         }
     }
 }
@@ -2407,92 +2590,99 @@ fun ClockDial(
 fun ManualTimeDialog(initial: ZonedDateTime, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
     val use24Hour = true
     val timeState = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = use24Hour)
-    var hourValue by remember { mutableStateOf(TextFieldValue(if (use24Hour) "%02d".format(timeState.hour) else (timeState.hour % 12).let { if (it == 0) 12 else it }.toString())) }
-    var minuteValue by remember { mutableStateOf(TextFieldValue("%02d".format(timeState.minute))) }
     var period by remember { mutableStateOf(if (timeState.hour >= 12) "PM" else "AM") }
     var clockMode by remember { mutableStateOf("HOUR") }
-    var manualError by remember { mutableStateOf(false) }
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    val primary = colors.primary
+    val onPrimary = colors.onPrimary
+    val onSurface = colors.onSurface
+    val displaySurface = colors.primaryContainer.copy(alpha = 0.72f)
+    val secondarySurface = colors.surfaceVariant.copy(alpha = 0.55f)
 
-    fun updateClockFromFields(): Boolean {
-        val hourNumber = hourValue.text.toIntOrNull()
-        val minuteNumber = minuteValue.text.toIntOrNull()
-        val validHour = if (use24Hour) hourNumber in 0..23 else hourNumber in 1..12
-        val validMinute = minuteNumber in 0..59
-        if (validHour && validMinute) {
-            val hour24 = if (use24Hour) hourNumber!! else (hourNumber!! % 12) + if (period == "PM") 12 else 0
-            timeState.hour = hour24
-            timeState.minute = minuteNumber!!
-            return true
-        }
-        return false
-    }
-
-    fun updateFieldsFromClock(hour: Int, minute: Int) {
-        focusManager.clearFocus()
-        hourValue = TextFieldValue(if (use24Hour) "%02d".format(hour) else (hour % 12).let { if (it == 0) 12 else it }.toString())
-        minuteValue = TextFieldValue("%02d".format(minute))
-        period = if (hour >= 12) "PM" else "AM"
-        manualError = false
-    }
-
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Set time") },
-        text = {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(value = hourValue, onValueChange = { value ->
-                            val text = value.text.filter(Char::isDigit).take(2)
-                            hourValue = value.copy(text = text, selection = TextRange(value.selection.end.coerceIn(0, text.length)))
-                            manualError = false
-                            updateClockFromFields()
-                        }, Modifier.weight(1f).onFocusChanged { focus -> if (focus.isFocused) { clockMode = "HOUR"; hourValue = hourValue.copy(selection = TextRange(0, hourValue.text.length)) } }, textStyle = MaterialTheme.typography.headlineMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), singleLine = true, isError = manualError)
-                        Text(" : ", style = MaterialTheme.typography.headlineMedium)
-                        OutlinedTextField(value = minuteValue, onValueChange = { value ->
-                            val text = value.text.filter(Char::isDigit).take(2)
-                            minuteValue = value.copy(text = text, selection = TextRange(value.selection.end.coerceIn(0, text.length)))
-                            manualError = false
-                            updateClockFromFields()
-                        }, Modifier.weight(1f).onFocusChanged { focus -> if (focus.isFocused) { clockMode = "MINUTE"; minuteValue = minuteValue.copy(selection = TextRange(0, minuteValue.text.length)) } }, textStyle = MaterialTheme.typography.headlineMedium.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), singleLine = true, isError = manualError)
-                        if (!use24Hour) {
-                            Spacer(Modifier.width(10.dp))
-                            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), color = MaterialTheme.colorScheme.surface) {
-                                Column {
-                                    listOf("AM", "PM").forEach { value ->
-                                        TextButton(onClick = { period = value; manualError = false; updateClockFromFields() }, Modifier.height(34.dp), colors = ButtonDefaults.textButtonColors(containerColor = if (period == value) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)) { Text(value) }
-                                    }
-                                }
-                            }
-                        }
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(30.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            shadowElevation = 18.dp
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(38.dp), tint = primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Select Time",
+                        modifier = Modifier.weight(1f),
+                        color = onSurface,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close time picker", tint = onSurface)
                     }
                 }
-                if (manualError) Text("Enter a valid time", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = clockMode == "HOUR", onClick = { focusManager.clearFocus(); clockMode = "HOUR" }, label = { Text("Hour") })
-                    FilterChip(selected = clockMode == "MINUTE", onClick = { focusManager.clearFocus(); clockMode = "MINUTE" }, label = { Text("Minute") })
-                }
                 Spacer(Modifier.height(8.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+                    color = displaySurface
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { clockMode = "HOUR" }, contentPadding = PaddingValues(horizontal = 2.dp)) {
+                            Text("%02d".format(Locale.US, clockDialDisplayHour(timeState.hour)), color = onSurface, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(":", color = onSurface, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { clockMode = "MINUTE" }, contentPadding = PaddingValues(horizontal = 2.dp)) {
+                            Text("%02d".format(Locale.US, timeState.minute), color = onSurface, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Box(Modifier.width(2.dp).height(32.dp).background(primary.copy(alpha = 0.45f)))
+                        Spacer(Modifier.width(12.dp))
+                        Text(period, color = primary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 ClockDial(
                     timeState = timeState,
                     use24Hour = use24Hour,
                     mode = clockMode,
                     period = period,
-                    onTimeSelected = ::updateFieldsFromClock,
+                    onTimeSelected = { hour, _ -> period = if (hour >= 12) "PM" else "AM" },
                     onHourSelected = { clockMode = "MINUTE" }
                 )
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = secondarySurface)
+                    ) {
+                        Text("Cancel", color = onSurface, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = { onConfirm(timeState.hour, timeState.minute) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary)
+                    ) {
+                        Text("OK", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = { if (updateClockFromFields()) onConfirm(timeState.hour, timeState.minute) else manualError = true }) { Text("OK") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+        }
+    }
 }
 
 internal fun setManualTimeAtMinutePrecision(time: ZonedDateTime, hour: Int, minute: Int): ZonedDateTime =
@@ -2505,6 +2695,7 @@ fun EditorSection(
     highlighted: Boolean = false,
     iconHighlighted: Boolean = true,
     onIconClick: (() -> Unit)? = null,
+    dividerAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
@@ -2549,23 +2740,40 @@ fun EditorSection(
             }
         }
 
-        if (highlighted) {
-            Surface(
-                Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
-            ) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), content = sectionContent)
+        Column(Modifier.fillMaxWidth()) {
+            if (highlighted) {
+                Surface(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                ) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), content = sectionContent)
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    content = sectionContent
+                )
             }
-        } else {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                content = sectionContent
-            )
-        }
-        if (title.isNotBlank()) {
-            Spacer(Modifier.height(7.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            if (title.isNotBlank()) {
+                if (dividerAction == null) {
+                    Spacer(Modifier.height(7.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = 7.dp).height(40.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = androidx.compose.foundation.shape.CircleShape
+                        ) {
+                            dividerAction()
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2893,6 +3101,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
     var dateTime by remember { mutableStateOf(initial) }
     var dueDateTime by remember { mutableStateOf(reminder?.dueAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }) }
     var dueDateEnabled by remember { mutableStateOf(reminder?.dueAt != null) }
+    var showAdditionalOptions by remember { mutableStateOf(false) }
     var alarmType by remember { mutableStateOf(reminder?.alarmType ?: (prefs.getString("default_alarm_type", "LOUD_ALARM") ?: "LOUD_ALARM")) }
     var priority by remember { mutableStateOf(reminder?.priority ?: "DEFAULT") }
     var recurrence by remember { mutableStateOf(if (reminder?.recurrenceType?.startsWith("CUSTOM_") == true) "CUSTOM" else reminder?.recurrenceType ?: "NONE") }
@@ -3031,6 +3240,21 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                         dueDateTime = null
                         dueError = false
                     }
+                },
+                dividerAction = {
+                    IconButton(
+                        onClick = { showAdditionalOptions = !showAdditionalOptions },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showAdditionalOptions) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (showAdditionalOptions) {
+                                "Hide additional reminder options"
+                            } else {
+                                "Show additional reminder options"
+                            }
+                        )
+                    }
                 }
             ) {
                 if (dueDateEnabled) {
@@ -3044,11 +3268,11 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                             onTimeClick = { if (dueDateTime != null) showDueTime = true }
                         )
                     }
-                    if (dueError) Text("Due date and time cannot be earlier than the reminder schedule.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-                    if (dueDateTime != null) TextButton(onClick = { dueDateTime = null; dueError = false }) { Text("Clear due date") }
                 }
+                if (dueDateEnabled && dueError) Text("Due date and time cannot be earlier than the reminder schedule.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                if (dueDateEnabled && dueDateTime != null) TextButton(onClick = { dueDateTime = null; dueError = false }) { Text("Clear due date") }
             } }
-            item { EditorSection("Reminder Type") {
+            if (showAdditionalOptions) item { EditorSection("Reminder Type") {
                 EditorSelectionDropdown(
                     value = if (alarmType == "LOUD_ALARM") "Alarm" else "Notification",
                     accessibilityLabel = "Reminder Type",
@@ -3067,7 +3291,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            item { EditorSection("Priority") {
+            if (showAdditionalOptions) item { EditorSection("Priority") {
                 EditorSelectionDropdown(
                     value = when (priority) { "HIGH" -> "High"; "LOW" -> "Low"; else -> "Medium" },
                     accessibilityLabel = "Priority",
@@ -3086,7 +3310,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            item { EditorSection(
+            if (showAdditionalOptions) item { EditorSection(
                 "Repeat",
                 iconHighlighted = repeatEnabled,
                 onIconClick = {
@@ -3156,7 +3380,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            if (repeatEnabled && recurrence == "CUSTOM") item { EditorSection("Custom interval", iconHighlighted = repeatEnabled) {
+            if (showAdditionalOptions && repeatEnabled && recurrence == "CUSTOM") item { EditorSection("Custom interval", iconHighlighted = repeatEnabled) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val chooseUnit: @Composable (Boolean) -> Unit = { fillWidth ->
                         EditorSelectionDropdown(
@@ -3203,7 +3427,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
                 if (intervalError) Text("Enter a value between 1 and 365.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
-            if (repeatEnabled && recurrence == "DAILY") item { EditorSection("Repeat every", iconHighlighted = repeatEnabled) {
+            if (showAdditionalOptions && repeatEnabled && recurrence == "DAILY") item { EditorSection("Repeat every", iconHighlighted = repeatEnabled) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     CompactRepeatNumberField(intervalInput, "Every", Modifier.weight(1f), isError = intervalError) {
                         intervalInput = it.take(3).let { text -> text.toIntOrNull()?.coerceIn(1, 365)?.toString() ?: text }
@@ -3213,7 +3437,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
                 if (intervalError) Text("Enter a value between 1 and 365.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
-            if (repeatEnabled && recurrence == "MONTHLY" || repeatEnabled && (recurrence == "CUSTOM" && customRepeatUnit == "MONTHS")) item { EditorSection("Monthly day", iconHighlighted = repeatEnabled) {
+            if (showAdditionalOptions && repeatEnabled && (recurrence == "MONTHLY" || (recurrence == "CUSTOM" && customRepeatUnit == "MONTHS"))) item { EditorSection("Monthly day", iconHighlighted = repeatEnabled) {
                 EditorSelectionDropdown(
                     value = monthlyDay.toString(),
                     accessibilityLabel = "Day $monthlyDay",
@@ -3235,7 +3459,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            if (repeatEnabled && (recurrence == "YEARLY" || (recurrence == "CUSTOM" && customRepeatUnit == "YEARS"))) item { EditorSection("Yearly date", iconHighlighted = repeatEnabled) {
+            if (showAdditionalOptions && repeatEnabled && (recurrence == "YEARLY" || (recurrence == "CUSTOM" && customRepeatUnit == "YEARS"))) item { EditorSection("Yearly date", iconHighlighted = repeatEnabled) {
                 val maxYearlyDay = Month.of(yearlyMonth).length(true)
                 val monthMenuContent: @Composable ColumnScope.() -> Unit = {
                     Month.values().forEachIndexed { index, month ->
@@ -3309,7 +3533,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            if (repeatEnabled && (recurrence == "WEEKLY" || (recurrence == "CUSTOM" && customRepeatUnit == "WEEKS"))) item { EditorSection("Repeat on", iconHighlighted = repeatEnabled) {
+            if (showAdditionalOptions && repeatEnabled && (recurrence == "WEEKLY" || (recurrence == "CUSTOM" && customRepeatUnit == "WEEKS"))) item { EditorSection("Repeat on", iconHighlighted = repeatEnabled) {
                 val weekdayChipColors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -3343,7 +3567,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
                 if (selectedWeekdays.isEmpty() || weekdayError) Text("Select at least one weekday.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
-            if (repeatEnabled && recurrence != "NONE") item { EditorSection(
+            if (showAdditionalOptions && repeatEnabled && recurrence != "NONE") item { EditorSection(
                 "Repeat end date (optional)",
                 iconHighlighted = repeatEndEnabled,
                 onIconClick = {
@@ -3362,7 +3586,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     if (repeatUntil != null) TextButton(onClick = { repeatUntil = null }) { Text("Clear end date") }
                 }
             } }
-            if (alarmType == "LOUD_ALARM") item { EditorSection("Sound & Vibration") {
+            if (showAdditionalOptions && alarmType == "LOUD_ALARM") item { EditorSection("Sound & Vibration") {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val soundChipColors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -3422,6 +3646,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
             val usesInterval = recurrence == "DAILY" || recurrence == "CUSTOM"
             val parsedInterval = intervalInput.toIntOrNull()?.takeIf { it in 1..365 }
             if (usesInterval && parsedInterval == null) {
+                showAdditionalOptions = true
                 intervalError = true
                 return@Button
             }
@@ -3437,11 +3662,13 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 return@Button
             }
             if ((recurrence == "WEEKLY" || (recurrence == "CUSTOM" && customRepeatUnit == "WEEKS")) && selectedWeekdays.isEmpty()) {
+                showAdditionalOptions = true
                 weekdayError = true
                 return@Button
             }
             val repeatEndDate = repeatUntil?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
             if (repeatEndDate != null && repeatEndDate.isBefore(dateTime.toLocalDate())) {
+                showAdditionalOptions = true
                 repeatEndError = true
                 return@Button
             }
