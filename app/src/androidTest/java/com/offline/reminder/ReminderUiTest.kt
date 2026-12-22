@@ -18,8 +18,8 @@ class ReminderUiTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun appLaunchesAndShowsKram() {
-        composeRule.onAllNodesWithText("Kram").onFirst().assertIsDisplayed()
+    fun appLaunchesAndShowsMyTick() {
+        composeRule.onAllNodesWithText("MyTick").onFirst().assertIsDisplayed()
     }
 
     @Test

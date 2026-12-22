@@ -107,7 +107,7 @@ fun BackupRestoreSettings(context: Context, onMessage: (String) -> Unit) {
                         uri
                     }
                     folderUri = treeUri
-                    onMessage("Kram backup folder is ready in the selected local storage location.")
+                    onMessage("MyTick backup folder is ready in the selected local storage location.")
                     if (enabled && !hasBackupSecurity(context)) showSecurityDialog = true
                 } catch (failure: Exception) {
                     onMessage(failure.message ?: "Could not use the selected backup folder.")
@@ -170,14 +170,14 @@ fun BackupRestoreSettings(context: Context, onMessage: (String) -> Unit) {
 
         if (enabled) {
             SettingsCard("Backup folder") {
-                Text(if (folderUri == null) "Choose a local storage location" else "Kram folder is ready")
+                Text(if (folderUri == null) "Choose a local storage location" else "MyTick folder is ready")
                 OutlinedButton(
                     enabled = !busy,
                     onClick = ::chooseFolder,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (folderUri == null) "Choose folder" else "Change folder") }
                 Text(
-                    "Kram creates its own folder inside the location you choose. Android requires this one-time permission so the backup stays outside the app after uninstall.",
+                    "MyTick creates its own folder inside the location you choose. Android requires this one-time permission so the backup stays outside the app after uninstall.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -340,7 +340,7 @@ fun BackupInstallFlow(
                     }
                     files = availableFiles
                     if (files.isEmpty()) {
-                        error = "No Kram backup was found in that folder. Choose the folder containing the Kram subfolder."
+                        error = "No MyTick backup was found in that folder. Choose the folder containing the MyTick subfolder."
                     } else {
                         showBackupList = true
                     }
@@ -357,7 +357,7 @@ fun BackupInstallFlow(
         Modifier.fillMaxWidth().padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Welcome to Kram", style = MaterialTheme.typography.headlineMedium)
+        Text("Welcome to MyTick", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(12.dp))
         Text(
             "Restore encrypted reminders from a local backup folder, or start a new installation.",
@@ -623,7 +623,7 @@ fun BackupInstallFlow(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { onRestoreComplete(result) }) { Text("Continue to Kram") }
+                TextButton(onClick = { onRestoreComplete(result) }) { Text("Continue to MyTick") }
             }
         )
     }
@@ -702,7 +702,7 @@ private fun BackupSecurityDialog(
 
     fun showUpdatedBackupMessage(action: String) {
         if (BackupStateStore.folderUri(context) != null) {
-            onComplete("$action Kram has queued a backup with the updated security settings.")
+            onComplete("$action MyTick has queued a backup with the updated security settings.")
         } else {
             onComplete("$action Choose a backup folder and run Back Up Now to update the saved backup.")
         }

@@ -125,7 +125,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 val hideReminderDetails = AppLockManager.isEnabled(context)
                 val notificationBuilder = NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                    .setContentTitle(if (hideReminderDetails) "Kram" else reminder.title)
+                    .setContentTitle(if (hideReminderDetails) "MyTick" else reminder.title)
                     .setContentText(if (hideReminderDetails) "Reminder is due" else reminder.description.ifBlank { "Reminder is due" })
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setOnlyAlertOnce(true)
@@ -143,7 +143,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         .setPublicVersion(
                             NotificationCompat.Builder(context, channelId)
                                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                                .setContentTitle("Kram")
+                                .setContentTitle("MyTick")
                                 .setContentText("Reminder is due")
                                 .build()
                         )

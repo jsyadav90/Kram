@@ -199,7 +199,7 @@ class AlarmPlaybackService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(
-                if (hideReminderDetails) "Kram"
+                if (hideReminderDetails) "MyTick"
                 else if (alarms.size == 1) first.title else "${alarms.size} reminders are ringing"
             )
             .setContentText(if (hideReminderDetails) "Reminder is due" else alarms.joinToString { it.title })
@@ -219,7 +219,7 @@ class AlarmPlaybackService : Service() {
                 .setPublicVersion(
                     NotificationCompat.Builder(this, CHANNEL_ID)
                         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                        .setContentTitle("Kram")
+                        .setContentTitle("MyTick")
                         .setContentText("Reminder is due")
                         .build()
                 )

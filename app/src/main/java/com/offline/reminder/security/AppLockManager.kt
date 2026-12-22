@@ -27,7 +27,7 @@ object AppLockManager {
     private const val BIOMETRIC_METHOD_KEY = "biometric_method"
     private const val PREFERRED_METHOD_KEY = "preferred_method"
     private const val TIMEOUT_KEY = "timeout_minutes"
-    private const val KEY_ALIAS = "kram_app_lock_record"
+    private const val KEY_ALIAS = "MyTick_app_lock_record"
     private const val SALT_BYTES = 16
     private const val HASH_BYTES = 32
     private const val ITERATIONS = 600_000

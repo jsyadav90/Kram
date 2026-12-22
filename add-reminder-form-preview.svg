@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="430" height="932" viewBox="0 0 430 932" role="img" aria-labelledby="title description">
   <title id="title">Add Reminder form on an Android phone with options expanded</title>
-  <desc id="description">A phone-sized preview of Kram's Add Reminder screen with the options expanded using the upward arrow after Due Date.</desc>
+  <desc id="description">A phone-sized preview of MyTick's Add Reminder screen with the options expanded using the upward arrow after Due Date.</desc>
   <defs>
     <clipPath id="screen">
       <rect width="430" height="932" rx="28"/>

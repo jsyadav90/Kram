@@ -193,9 +193,9 @@ internal fun nextScheduledTime(
 }
 
 object BackupScheduler {
-    private const val SCHEDULED_NAME = "kram-scheduled-backup"
-    private const val CHANGE_NAME = "kram-change-backup"
-    private const val MANUAL_NAME = "kram-manual-backup"
+    private const val SCHEDULED_NAME = "MyTick-scheduled-backup"
+    private const val CHANGE_NAME = "MyTick-change-backup"
+    private const val MANUAL_NAME = "MyTick-manual-backup"
 
     fun refresh(context: Context) {
         val workManager = WorkManager.getInstance(context)
@@ -269,7 +269,7 @@ object BackupScheduler {
 }
 
 object BackupPassphraseReminderScheduler {
-    private const val WORK_NAME = "kram-passphrase-reminder"
+    private const val WORK_NAME = "MyTick-passphrase-reminder"
 
     fun refresh(context: Context) {
         val workManager = WorkManager.getInstance(context)

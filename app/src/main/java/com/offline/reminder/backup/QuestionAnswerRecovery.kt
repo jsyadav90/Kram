@@ -21,7 +21,7 @@ data class BackupRecoveryQuestion(val prompt: String, val answer: CharArray)
 data class BackupRecoveryPrompt(val index: Int, val prompt: String)
 
 object QuestionAnswerRecovery {
-    const val MANIFEST_MARKER = "KRAM_QA_2_OF_3_V1"
+    const val MANIFEST_MARKER = "MyTick_QA_2_OF_3_V1"
     private const val FORMAT_VERSION = 1
     private const val THRESHOLD = 2
     private const val MIN_ANSWER_LENGTH = 8
@@ -31,7 +31,7 @@ object QuestionAnswerRecovery {
     private const val TAG_BITS = 128
     private const val SHARE_BYTES = 33
     private const val PBKDF2_ITERATIONS = 600_000
-    private const val AAD_PREFIX = "Kram backup question recovery v1"
+    private const val AAD_PREFIX = "MyTick backup question recovery v1"
     private const val MAX_METADATA_BYTES = 32 * 1024
     private val random = SecureRandom()
     private val json = Json {

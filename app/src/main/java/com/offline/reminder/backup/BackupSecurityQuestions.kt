@@ -29,8 +29,8 @@ object BackupSecurityQuestions {
 
     private const val PREFERENCES = "backup_local_keys"
     private const val RECORD_KEY = "local_recovery_questions"
-    private const val KEY_ALIAS = "kram_backup_recovery_questions"
-    private const val AAD = "Kram local recovery questions v1"
+    private const val KEY_ALIAS = "MyTick_backup_recovery_questions"
+    private const val AAD = "MyTick local recovery questions v1"
     private const val SALT_BYTES = 16
     private const val ANSWER_HASH_BYTES = 32
     private const val ITERATIONS = 600_000

@@ -400,7 +400,7 @@ private fun AppLockGate(content: @Composable () -> Unit) {
         }
         val intent = keyguard.createConfirmDeviceCredentialIntent(
             "Confirm device identity",
-            "Verify your device screen lock to reset Kram App Lock."
+            "Verify your device screen lock to reset MyTick App Lock."
         )
         if (intent == null) {
             error = "Device credential verification is unavailable on this device."
@@ -1727,7 +1727,7 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
         }
         val intent = keyguard.createConfirmDeviceCredentialIntent(
             "Confirm device identity",
-            "Verify your device screen lock to reset Kram App Lock."
+            "Verify your device screen lock to reset MyTick App Lock."
         )
         if (intent == null) {
             securityMessage = "Device credential verification is unavailable on this device."
@@ -2027,7 +2027,7 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
             }
         } }
         if (selectedCategory == "About") item { SettingsCard(null) {
-            Text("Kram", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("MyTick", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"}", style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = { showPrivacy = true }) { Text("Privacy Policy") }
             TextButton(onClick = { showTerms = true }) { Text("Terms & Conditions") }
@@ -2155,13 +2155,13 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     }
 
     if (showPrivacy) {
-        AlertDialog(onDismissRequest = { showPrivacy = false }, title = { Text("Privacy Policy") }, text = { Text("Kram stores reminders and preferences locally on this device. It does not collect analytics, send reminder data to a server, or use advertising services. Android permission settings control notifications, alarms, and system audio.") }, confirmButton = { TextButton(onClick = { showPrivacy = false }) { Text("Close") } })
+        AlertDialog(onDismissRequest = { showPrivacy = false }, title = { Text("Privacy Policy") }, text = { Text("MyTick stores reminders and preferences locally on this device. It does not collect analytics, send reminder data to a server, or use advertising services. Android permission settings control notifications, alarms, and system audio.") }, confirmButton = { TextButton(onClick = { showPrivacy = false }) { Text("Close") } })
     }
     if (showTerms) {
-        AlertDialog(onDismissRequest = { showTerms = false }, title = { Text("Terms & Conditions") }, text = { Text("Kram is provided for personal reminder management. The user is responsible for keeping important deadlines backed up and checking Android battery, notification, exact alarm, and full-screen permission settings. Device or operating-system restrictions can affect alarm delivery.") }, confirmButton = { TextButton(onClick = { showTerms = false }) { Text("Close") } })
+        AlertDialog(onDismissRequest = { showTerms = false }, title = { Text("Terms & Conditions") }, text = { Text("MyTick is provided for personal reminder management. The user is responsible for keeping important deadlines backed up and checking Android battery, notification, exact alarm, and full-screen permission settings. Device or operating-system restrictions can affect alarm delivery.") }, confirmButton = { TextButton(onClick = { showTerms = false }) { Text("Close") } })
     }
     if (showSupport) {
-        AlertDialog(onDismissRequest = { showSupport = false }, title = { Text("Contact / Support") }, text = { Text("For support, use the app-store listing or the release channel that provided this build. Include your app version, Android version, and a short description of the issue. Kram does not collect personal or diagnostic data automatically.") }, confirmButton = { TextButton(onClick = { showSupport = false }) { Text("Close") } })
+        AlertDialog(onDismissRequest = { showSupport = false }, title = { Text("Contact / Support") }, text = { Text("For support, use the app-store listing or the release channel that provided this build. Include your app version, Android version, and a short description of the issue. MyTick does not collect personal or diagnostic data automatically.") }, confirmButton = { TextButton(onClick = { showSupport = false }) { Text("Close") } })
     }
 
 }

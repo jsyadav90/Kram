@@ -114,7 +114,7 @@ fun AppLockUnlockScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Unlock Kram", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text("Unlock MyTick", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(
                 "Choose one of your configured ways to unlock.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -432,7 +432,7 @@ fun AppLockSettingsPage(
             } else null
         )
         Text(
-            "Android decides which configured option to show, such as fingerprint, face, PIN, pattern, or device password. Kram does not store your device credential.",
+            "Android decides which configured option to show, such as fingerprint, face, PIN, pattern, or device password. MyTick does not store your device credential.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp)
@@ -870,7 +870,7 @@ fun authenticateWithDeviceAuthentication(
         }
     )
     val promptBuilder = BiometricPrompt.PromptInfo.Builder()
-        .setTitle("Unlock Kram")
+        .setTitle("Unlock MyTick")
         .setSubtitle("Verify with the authentication configured on your device")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         promptBuilder.setAllowedAuthenticators(

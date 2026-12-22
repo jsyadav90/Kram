@@ -18,7 +18,7 @@ class BackupWorker(
         ) return Result.success()
 
         val treeUri = BackupStateStore.folderUri(applicationContext)
-            ?: return fail("Choose a local folder for Kram backups.")
+            ?: return fail("Choose a local folder for MyTick backups.")
         val manifest = try {
             BackupStateStore.keyManifest(applicationContext)
         } catch (failure: Exception) {

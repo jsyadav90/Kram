@@ -80,10 +80,10 @@ object BackupCrypto {
     private const val MIN_PASSPHRASE_LENGTH = 6
     private const val MAX_PASSPHRASE_LENGTH = 18
     private const val MAX_DECOMPRESSED_BYTES = 50 * 1024 * 1024
-    private const val LOCAL_KEY_ALIAS = "kram_backup_local_master"
+    private const val LOCAL_KEY_ALIAS = "MyTick_backup_local_master"
     private const val LOCAL_PREFERENCES = "backup_local_keys"
     private const val LOCAL_MASTER_KEY = "wrapped_master_key"
-    private const val LOCAL_AAD = "Kram local backup key v1"
+    private const val LOCAL_AAD = "MyTick local backup key v1"
     private val random = SecureRandom()
     private val json = Json {
         encodeDefaults = true
@@ -418,7 +418,7 @@ object BackupCrypto {
         reminderCount: Int,
         categoryCount: Int,
         keyId: String
-    ) = "kram-backup|$FORMAT_VERSION|$id|$createdAt|$appVersion|$reminderCount|$categoryCount|$keyId"
+    ) = "MyTick-backup|$FORMAT_VERSION|$id|$createdAt|$appVersion|$reminderCount|$categoryCount|$keyId"
         .toByteArray(Charsets.UTF_8)
 
     private fun derivePassphraseKey(passphrase: CharArray, salt: ByteArray): ByteArray {

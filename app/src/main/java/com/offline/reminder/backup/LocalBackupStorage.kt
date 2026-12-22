@@ -25,8 +25,8 @@ data class LocalBackupDocument(
 )
 
 object LocalBackupStorage {
-    const val BACKUP_FILE_PREFIX = "kram-backup-"
-    private const val BACKUP_FOLDER_NAME = "Kram"
+    const val BACKUP_FILE_PREFIX = "MyTick-backup-"
+    private const val BACKUP_FOLDER_NAME = "MyTick"
     private const val BACKUP_MIME_TYPE = "application/json"
     private const val FORMAT_VERSION = 1
     private const val MAX_BACKUP_FILE_BYTES = 80 * 1024 * 1024
@@ -42,7 +42,7 @@ object LocalBackupStorage {
         require(
             grantFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
                 grantFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
-        ) { "Kram needs read and write access to the selected backup folder." }
+        ) { "MyTick needs read and write access to the selected backup folder." }
         context.contentResolver.takePersistableUriPermission(treeUri, grantFlags)
         return treeUri
     }
@@ -66,7 +66,7 @@ object LocalBackupStorage {
             root,
             DocumentsContract.Document.MIME_TYPE_DIR,
             BACKUP_FOLDER_NAME
-        ) ?: throw IOException("Could not create the Kram backup folder in the selected location.")
+        ) ?: throw IOException("Could not create the MyTick backup folder in the selected location.")
     }
 
     fun listBackups(context: Context, treeUri: Uri): List<LocalBackupDocument> {
@@ -92,7 +92,7 @@ object LocalBackupStorage {
         val envelope = try {
             json.decodeFromString<LocalBackupEnvelope>(value)
         } catch (failure: SerializationException) {
-            throw IOException("The selected file is not a valid Kram backup.", failure)
+            throw IOException("The selected file is not a valid MyTick backup.", failure)
         }
         require(envelope.formatVersion == FORMAT_VERSION) { "This local backup version is not supported." }
         require(envelope.manifest.keyId == envelope.archive.keyId) {
