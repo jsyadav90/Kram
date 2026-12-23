@@ -352,7 +352,7 @@ private fun AlarmScreen(title: String, description: String, priority: String, al
                         )
                     },
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface
+                color = appElevatedSurfaceColor()
             ) {
                 Column(
                     Modifier.fillMaxSize().padding(bottom = 4.dp),

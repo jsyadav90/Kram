@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
@@ -348,26 +349,63 @@ private data class ReminderOpenRequest(val reminder: ReminderEntity, val occurre
 fun OfflineReminderTheme(content: @Composable () -> Unit) {
     val darkPreference = AppPreferencesState.darkMode.value
     val colorScheme = if (darkPreference) darkColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFF8ED8B0),
-        onPrimary = androidx.compose.ui.graphics.Color(0xFF00391D),
-        primaryContainer = androidx.compose.ui.graphics.Color(0xFF0B5131),
-        secondary = androidx.compose.ui.graphics.Color(0xFFF4B860),
-        tertiary = androidx.compose.ui.graphics.Color(0xFF83B9F4),
-        surface = androidx.compose.ui.graphics.Color(0xFF121712),
-        surfaceVariant = androidx.compose.ui.graphics.Color(0xFF313B33)
+        primary = Color(0xFF91C9C2),
+        onPrimary = Color(0xFF163C38),
+        primaryContainer = Color(0xFF315D58),
+        onPrimaryContainer = Color(0xFFD4ECE8),
+        secondary = Color(0xFF9DCE9F),
+        secondaryContainer = Color(0xFF35523A),
+        tertiary = Color(0xFF91C5D8),
+        tertiaryContainer = Color(0xFF304F5A),
+        surface = Color(0xFF171C1B),
+        surfaceVariant = Color(0xFF2C3533),
+        onSurface = Color(0xFFE7ECEA),
+        onSurfaceVariant = Color(0xFFB3BDBA),
+        outline = Color(0xFF87938F),
+        outlineVariant = Color(0xFF434C49)
     ) else lightColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFF2C6E49),
-        onPrimary = androidx.compose.ui.graphics.Color(0xFFFFFFFF),
-        primaryContainer = androidx.compose.ui.graphics.Color(0xFFD7F2DF),
-        secondary = androidx.compose.ui.graphics.Color(0xFFB26A00),
-        secondaryContainer = androidx.compose.ui.graphics.Color(0xFFFFE2B5),
-        tertiary = androidx.compose.ui.graphics.Color(0xFF2F67A5),
-        tertiaryContainer = androidx.compose.ui.graphics.Color(0xFFD7E8FF),
-        surface = androidx.compose.ui.graphics.Color(0xFFF8FBF8),
-        surfaceVariant = androidx.compose.ui.graphics.Color(0xFFE2E8E2)
+        primary = Color(0xFF68AFA7),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFD8EEEB),
+        onPrimaryContainer = Color(0xFF285E59),
+        secondary = Color(0xFF69A96F),
+        secondaryContainer = Color(0xFFE2F1DF),
+        tertiary = Color(0xFF5C9CB9),
+        tertiaryContainer = Color(0xFFDCEEF5),
+        surface = Color(0xFFF0F1F1),
+        surfaceVariant = Color(0xFFE2E9E7),
+        onSurface = Color(0xFF454B49),
+        onSurfaceVariant = Color(0xFF747C79),
+        outline = Color(0xFF969F9C),
+        outlineVariant = Color(0xFFD5DCDA)
     )
-    MaterialTheme(colorScheme = colorScheme, typography = Typography(), shapes = Shapes(extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(6.dp), small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), medium = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), large = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)), content = content)
+    val defaultTypography = Typography()
+    val typography = defaultTypography.copy(
+        headlineLarge = defaultTypography.headlineLarge.copy(fontFamily = FontFamily.Serif),
+        headlineMedium = defaultTypography.headlineMedium.copy(fontFamily = FontFamily.Serif),
+        headlineSmall = defaultTypography.headlineSmall.copy(fontFamily = FontFamily.Serif),
+        titleLarge = defaultTypography.titleLarge.copy(fontFamily = FontFamily.Serif)
+    )
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = typography,
+        shapes = Shapes(
+            extraSmall = RoundedCornerShape(8.dp),
+            small = RoundedCornerShape(12.dp),
+            medium = RoundedCornerShape(16.dp),
+            large = RoundedCornerShape(24.dp)
+        ),
+        content = content
+    )
 }
+
+@Composable
+internal fun appElevatedSurfaceColor(): Color =
+    if (AppPreferencesState.darkMode.value) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
 
 @Composable
 private fun AppLockGate(content: @Composable () -> Unit) {
@@ -441,7 +479,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
     var showEditor by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ReminderDeleteRequest?>(null) }
     var reactivateTarget by remember { mutableStateOf<ReminderEntity?>(null) }
-    var categoryFilter by remember { mutableStateOf("All") }
+    var homeFilter by remember { mutableStateOf("All") }
     var editorDate by remember { mutableStateOf<LocalDate?>(null) }
     var detailsTarget by remember { mutableStateOf<ReminderOpenRequest?>(null) }
     var settingsCategory by remember { mutableStateOf<String?>(null) }
@@ -455,7 +493,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
     val pendingDetailsId = AppPreferencesState.openDetailsId.longValue
     val openHomeFromNotification = AppPreferencesState.openHomeFromNotification.value
     val openAddReminder = AppPreferencesState.openAddReminder.value
-    val ringingIds = AppPreferencesState.ringingReminderIds.toList()
+    val ringingIds = AppPreferencesState.ringingReminderIds.toSet()
     val ringingReminders = reminderList.filter { it.id in ringingIds && !it.completed }
 
     if (showRestoreIntroduction) {
@@ -495,6 +533,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
         }
         if (openHomeFromNotification) {
             destination = "Home"
+            homeFilter = "All"
             detailsTarget = null
             settingsCategory = null
             destinationHistory.clear()
@@ -526,6 +565,12 @@ fun AppContent(vm: ReminderViewModel? = null) {
         destination = if (destinationHistory.isNotEmpty()) destinationHistory.removeAt(destinationHistory.lastIndex) else "Home"
     }
 
+    fun toggleDarkMode() {
+        val dark = !AppPreferencesState.darkMode.value
+        settingsPreferences.edit().putBoolean("dark", dark).apply()
+        AppPreferencesState.darkMode.value = dark
+    }
+
     BackHandler(enabled = destination != "Home" || showEditor || detailsTarget != null || settingsCategory != null) {
         if (detailsTarget != null) detailsTarget = null
         else if (destination == "AddReminder") closeEditor()
@@ -536,16 +581,72 @@ fun AppContent(vm: ReminderViewModel? = null) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = { if (destination == "AddReminder") {} else TopAppBar(title = { Text(if (destination == "Home") stringResource(R.string.app_name) else if (destination == "Settings") settingsCategory ?: "Settings" else destination) }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface), navigationIcon = {
-            if (destination != "Home") IconButton(onClick = {
-                if (destination == "Settings" && settingsCategory != null) settingsCategory = null
-                else if (destinationHistory.isNotEmpty()) destination = destinationHistory.removeAt(destinationHistory.lastIndex) else destination = "Home"
-            }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        }, actions = {
-            IconButton(onClick = { navigateTo("Search") }) { Icon(Icons.Default.Search, "Search") }
-        }) },
-        bottomBar = { NavigationBar(containerColor = MaterialTheme.colorScheme.surface) { listOf("Home", "Calendar", "All", "Settings").forEach { item -> NavigationBarItem(selected = destination == item, onClick = { navigateTo(item) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.primaryContainer), icon = { Icon(when (item) { "Home" -> Icons.Default.Home; "Calendar" -> Icons.Default.CalendarMonth; "All" -> Icons.Default.Menu; else -> Icons.Default.Settings }, item) }, label = { Text(item) }) } } },
-        floatingActionButton = { if (destination != "Settings" && destination != "AddReminder") FloatingActionButton(onClick = { editReminder = null; editorDate = null; showEditor = true; navigateTo("AddReminder") }) { Icon(Icons.Default.Add, "Add reminder") } }
+        topBar = {
+            when (destination) {
+                "AddReminder" -> Unit
+                "Home" -> HomeTopBar(
+                    onSettings = { navigateTo("Settings") },
+                    onToggleTheme = ::toggleDarkMode
+                )
+                else -> TopAppBar(
+                    title = {
+                        Text(
+                            if (destination == "Settings") settingsCategory ?: "Settings" else destination,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = appElevatedSurfaceColor()
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            if (destination == "Settings" && settingsCategory != null) settingsCategory = null
+                            else if (destinationHistory.isNotEmpty()) destination = destinationHistory.removeAt(destinationHistory.lastIndex)
+                            else destination = "Home"
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        if (destination != "Settings") {
+                            IconButton(onClick = { navigateTo("Settings") }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Settings")
+                            }
+                        }
+                        IconButton(onClick = ::toggleDarkMode) {
+                            Icon(
+                                if (AppPreferencesState.darkMode.value) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = if (AppPreferencesState.darkMode.value) "Switch to light theme" else "Switch to dark theme"
+                            )
+                        }
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            if (destination != "AddReminder") {
+                AppBottomBar(
+                    destination = destination,
+                    selectedFilter = homeFilter,
+                    onHome = { navigateTo("Home") },
+                    onCalendar = { navigateTo("Calendar") },
+                    onSearch = { navigateTo("Search") },
+                    onFilter = { filter ->
+                        if (destination != "Home") navigateTo("Home")
+                        homeFilter = filter
+                    },
+                    onAdd = {
+                        homeFilter = "All"
+                        editReminder = null
+                        editorDate = null
+                        showEditor = true
+                        navigateTo("AddReminder")
+                    }
+                )
+            }
+        },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (ringingReminders.isNotEmpty()) {
@@ -558,9 +659,12 @@ fun AppContent(vm: ReminderViewModel? = null) {
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (destination) {
-                    "Home" -> HomeScreen(reminderList, onEdit = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) }, onOpenCategory = { categoryFilter = it; navigateTo("All") })
+                    "Home" -> HomeScreen(
+                        reminders = reminderList,
+                        selectedFilter = homeFilter,
+                        onEdit = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) }
+                    )
                     "Calendar" -> CalendarScreen(reminderList, onEdit = { reminder, occurrence -> detailsTarget = ReminderOpenRequest(reminder, occurrence) }, onAdd = { date -> editReminder = null; editorDate = date; showEditor = true; navigateTo("AddReminder") })
-                    "All" -> ReminderList(reminderList, initialFilter = categoryFilter, onDetails = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) })
                     "Search" -> SearchScreen(reminderList, onEdit = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) })
                     "Settings" -> SettingsScreen(context, settingsCategory, onSelectCategory = { settingsCategory = it })
                     "AddReminder" -> AddEditReminderDialog(reminder = editReminder, initialDate = editorDate, existingReminders = reminderList, onDismiss = { closeEditor() }, onSave = { saved ->
@@ -621,53 +725,399 @@ fun SummaryCard(title: String, count: Int, modifier: Modifier = Modifier, onClic
 }
 
 @Composable
-fun HomeScreen(reminders: List<ReminderEntity>, onEdit: (ReminderEntity) -> Unit, onOpenCategory: (String) -> Unit) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
-    val ringingIds = AppPreferencesState.ringingReminderIds.toList()
-    val sections = remember(reminders, now, ringingIds) { classifyReminders(reminders, now) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-        item {
-            Text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, ${AppPreferencesState.datePattern.value}", Locale.getDefault())), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                SummaryCard("Today", sections.today.size, Modifier.weight(1f)) { onOpenCategory("Today") }
-                SummaryCard("Snoozed", sections.snoozed.size, Modifier.weight(1f)) { onOpenCategory("Snoozed") }
-                SummaryCard("Upcoming", sections.upcoming.size, Modifier.weight(1f)) { onOpenCategory("Upcoming") }
+private fun HomeTopBar(onSettings: () -> Unit, onToggleTheme: () -> Unit) {
+    val accent = Color(0xFF68AFA7)
+    Surface(color = appElevatedSurfaceColor()) {
+        Box(
+            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                stringResource(R.string.app_name),
+                color = accent,
+                style = MaterialTheme.typography.headlineSmall,
+                fontFamily = FontFamily.Cursive,
+                fontWeight = FontWeight.Bold
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings")
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onToggleTheme) {
+                    Icon(
+                        if (AppPreferencesState.darkMode.value) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = if (AppPreferencesState.darkMode.value) "Switch to light theme" else "Switch to dark theme"
+                    )
+                }
             }
-            Spacer(Modifier.height(16.dp))
-        }
-        val ringing = sortRemindersByNextTrigger(sections.ringing)
-        val snoozed = sortRemindersByNextTrigger(sections.snoozed)
-        val todayReminders = sortRemindersByNextTrigger(sections.today)
-        val tomorrow = sortRemindersByNextTrigger(sections.tomorrow)
-        val overdue = sortRemindersByNextTrigger(sections.overdue)
-        val missed = sortRemindersByNextTrigger(sections.missed)
-        if (ringing.isNotEmpty()) {
-            item { Text("Ringing", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp)) }
-            items(ringing) { ReminderRow(it, onEdit, nowMillis = now) }
-        }
-        if (snoozed.isNotEmpty()) {
-            item { Text("Snoozed", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp)) }
-            items(snoozed) { ReminderRow(it, onEdit, nowMillis = now) }
-        }
-        item { Text("Today", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp)) }
-        if (todayReminders.isEmpty()) item { EmptyState("No upcoming reminders today") } else items(todayReminders) { ReminderRow(it, onEdit, nowMillis = now) }
-        item { Spacer(Modifier.height(16.dp)); Text("Tomorrow", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp)) }
-        if (tomorrow.isEmpty()) item { EmptyState("No reminders tomorrow") } else items(tomorrow) { ReminderRow(it, onEdit, nowMillis = now) }
-        if (overdue.isNotEmpty()) {
-            item { Spacer(Modifier.height(16.dp)); Text("Overdue", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp)) }
-            items(overdue) { ReminderRow(it, onEdit, nowMillis = now) }
-        }
-        if (missed.isNotEmpty()) {
-            item { Spacer(Modifier.height(16.dp)); Text("Missed", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp)) }
-            items(missed) { ReminderRow(it, onEdit, nowMillis = now) }
         }
     }
 }
 
 @Composable
+private fun AppBottomBar(
+    destination: String,
+    onCalendar: () -> Unit,
+    onHome: () -> Unit,
+    onSearch: () -> Unit,
+    selectedFilter: String,
+    onFilter: (String) -> Unit,
+    onAdd: () -> Unit
+) {
+    var filterMenuExpanded by remember { mutableStateOf(false) }
+    val accent = Color(0xFF68AFA7)
+    Surface(color = appElevatedSurfaceColor(), shadowElevation = 4.dp) {
+        Row(
+            Modifier.fillMaxWidth().height(76.dp).navigationBarsPadding().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onHome) {
+                Icon(
+                    Icons.Default.Home,
+                    contentDescription = "Home",
+                    tint = if (destination == "Home") accent else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onCalendar) {
+                Icon(
+                    Icons.Default.CalendarMonth,
+                    contentDescription = "Calendar",
+                    tint = if (destination == "Calendar") accent else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onSearch) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = "Search",
+                    tint = if (destination == "Search") accent else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (destination != "Settings") {
+                Box {
+                    IconButton(onClick = { filterMenuExpanded = true }) {
+                        Icon(
+                            Icons.Default.FilterList,
+                            contentDescription = "Reminder filters: $selectedFilter",
+                            tint = if (selectedFilter == "All") MaterialTheme.colorScheme.onSurfaceVariant else accent
+                        )
+                    }
+                    ThemedDropdownMenu(
+                        expanded = filterMenuExpanded,
+                        onDismissRequest = { filterMenuExpanded = false },
+                        modifier = Modifier.widthIn(min = 210.dp, max = 240.dp).heightIn(max = 340.dp)
+                    ) {
+                        Text(
+                            "Filter reminders",
+                            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        StyledDropdownDivider()
+                        reminderFilterOptions.forEach { option ->
+                            StyledDropdownMenuItem(
+                                label = option,
+                                selected = selectedFilter == option,
+                                onClick = {
+                                    onFilter(option)
+                                    filterMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = onAdd,
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(28.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("ADD")
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(
+    reminders: List<ReminderEntity>,
+    selectedFilter: String,
+    onEdit: (ReminderEntity) -> Unit
+) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
+    val ringingIds = AppPreferencesState.ringingReminderIds.toSet()
+    val filteredReminders = remember(reminders, selectedFilter, now, ringingIds) {
+        filterReminders(reminders, selectedFilter, now, ringingIds)
+    }
+    val sections = remember(filteredReminders, now, ringingIds) {
+        classifyReminders(filteredReminders, now)
+    }
+    val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+    val selectedWeekStart = DayOfWeek.of(AppPreferencesState.startOfWeek.intValue)
+    val weekEnd = homeWeekEndDate(today, selectedWeekStart)
+    val background = if (AppPreferencesState.darkMode.value) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        Color(0xFFF0F0F0)
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        if (filteredReminders.isEmpty()) {
+            item(key = "home-empty") {
+                EmptyState(
+                    if (selectedFilter == "Completed") "No completed reminders"
+                    else if (selectedFilter == "All") "No reminders yet"
+                    else "No reminders in this filter"
+                )
+            }
+        } else if (selectedFilter == "Completed") {
+            item(key = "home-completed") {
+                HomeReminderSection(
+                    "Completed",
+                    filteredReminders,
+                    now,
+                    onEdit,
+                    background
+                )
+            }
+        } else {
+            val shownIds = mutableSetOf<Long>()
+            fun takeUnique(items: List<ReminderEntity>): List<ReminderEntity> =
+                sortRemindersByNextTrigger(items).filter { shownIds.add(it.id) }
+
+            val ringing = takeUnique(sections.ringing)
+            val overdue = takeUnique(sections.overdue)
+            val snoozed = takeUnique(sections.snoozed)
+            val missed = takeUnique(sections.missed)
+            val paused = takeUnique(filteredReminders.filter { !it.active && !it.completed })
+            val todayReminders = takeUnique(sections.today)
+            val thisWeek = takeUnique(
+                (sections.tomorrow + sections.upcoming).filter {
+                    val date = Instant.ofEpochMilli(it.scheduledAt).atZone(ZoneId.systemDefault()).toLocalDate()
+                    date.isAfter(today) && !date.isAfter(weekEnd)
+                }
+            )
+            val later = takeUnique(sections.upcoming)
+            val currentMonth = YearMonth.from(today)
+            val thisMonth = later.filter {
+                YearMonth.from(Instant.ofEpochMilli(it.scheduledAt).atZone(ZoneId.systemDefault()).toLocalDate()) == currentMonth
+            }
+            val afterThisMonth = later.filter {
+                YearMonth.from(Instant.ofEpochMilli(it.scheduledAt).atZone(ZoneId.systemDefault()).toLocalDate()).isAfter(currentMonth)
+            }
+            val byMonth = thisMonth.groupBy {
+                YearMonth.from(Instant.ofEpochMilli(it.scheduledAt).atZone(ZoneId.systemDefault()).toLocalDate())
+            }.toSortedMap()
+            val remaining = takeUnique(filteredReminders)
+
+            if (overdue.isNotEmpty()) {
+                item(key = "home-overdue") {
+                    HomeReminderSection("Overdue", overdue, now, onEdit, background)
+                }
+            }
+            if (ringing.isNotEmpty()) {
+                item(key = "home-ringing") {
+                    HomeReminderSection("Ringing", ringing, now, onEdit, background)
+                }
+            }
+            if (snoozed.isNotEmpty()) {
+                item(key = "home-snoozed") {
+                    HomeReminderSection("Snoozed", snoozed, now, onEdit, background)
+                }
+            }
+            if (missed.isNotEmpty()) {
+                item(key = "home-missed") {
+                    HomeReminderSection("Missed", missed, now, onEdit, background)
+                }
+            }
+            if (paused.isNotEmpty()) {
+                item(key = "home-paused") {
+                    HomeReminderSection("Paused", paused, now, onEdit, background)
+                }
+            }
+            if (todayReminders.isNotEmpty() || selectedFilter == "All" || selectedFilter == "Today") {
+                item(key = "home-today") {
+                    HomeReminderSection(
+                        "Today",
+                        todayReminders,
+                        now,
+                        onEdit,
+                        background,
+                        emptyMessage = "No upcoming reminders today"
+                    )
+                }
+            }
+            if (thisWeek.isNotEmpty() || selectedFilter == "All" || selectedFilter == "Upcoming") {
+                item(key = "home-this-week") {
+                    HomeReminderSection(
+                        "This Week",
+                        thisWeek,
+                        now,
+                        onEdit,
+                        background,
+                        emptyMessage = "No reminders this week"
+                    )
+                }
+            }
+            byMonth.forEach { (month, monthReminders) ->
+                item(key = "home-month-$month") {
+                    HomeReminderSection(
+                        month.format(DateTimeFormatter.ofPattern("MMMM, yyyy", Locale.getDefault())),
+                        monthReminders,
+                        now,
+                        onEdit,
+                        background
+                    )
+                }
+            }
+            if (afterThisMonth.isNotEmpty()) {
+                item(key = "home-all") {
+                    HomeReminderSection("All", afterThisMonth, now, onEdit, background)
+                }
+            }
+            if (remaining.isNotEmpty()) {
+                item(key = "home-other") {
+                    HomeReminderSection("Other Reminders", remaining, now, onEdit, background)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeReminderSection(
+    title: String,
+    reminders: List<ReminderEntity>,
+    nowMillis: Long,
+    onClick: (ReminderEntity) -> Unit,
+    background: Color,
+    emptyMessage: String? = null
+) {
+    val isOverdue = title == "Overdue"
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Text(
+            title,
+            Modifier.padding(bottom = 8.dp),
+            style = MaterialTheme.typography.titleMedium,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isOverdue) Color(0xFFB96868) else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = if (AppPreferencesState.darkMode.value) MaterialTheme.colorScheme.surfaceVariant else Color.White
+        ) {
+            if (reminders.isEmpty()) {
+                EmptyState(emptyMessage ?: "No reminders")
+            } else {
+                Column {
+                    reminders.forEachIndexed { index, reminder ->
+                        HomeReminderRow(reminder, nowMillis) { onClick(reminder) }
+                        if (index < reminders.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                color = background
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeReminderRow(reminder: ReminderEntity, nowMillis: Long, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        ReminderCardContent(
+            reminder = reminder,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            descriptionMaxLines = 2,
+            showRepeat = true,
+            nowMillis = nowMillis,
+            countdownLabel = homeCountdownLabel(reminder, nowMillis)
+        )
+    }
+}
+
+private fun homeCountdownLabel(reminder: ReminderEntity, nowMillis: Long): String? {
+    val target = reminder.snoozedUntil?.takeIf { it > nowMillis } ?: reminder.scheduledAt
+    if (target <= nowMillis || reminder.completed) return null
+    val minutes = Duration.between(Instant.ofEpochMilli(nowMillis), Instant.ofEpochMilli(target)).toMinutes()
+    val days = minutes / (24 * 60)
+    if (days > 0) return "$days d."
+    val hours = minutes / 60
+    val remainingMinutes = minutes % 60
+    return if (hours > 0) "$hours h. $remainingMinutes m." else "$remainingMinutes m."
+}
+
+@Composable
 fun EmptyState(text: String) { Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+
+private val reminderFilterOptions = listOf(
+    "All",
+    "Upcoming",
+    "Today",
+    "Snoozed",
+    "Overdue",
+    "Missed",
+    "Paused",
+    "Completed",
+    "Recurring",
+    "High priority",
+    "Medium priority",
+    "Low priority"
+)
+
+internal fun filterReminders(
+    reminders: List<ReminderEntity>,
+    filter: String,
+    now: Long,
+    ringingIds: Set<Long>
+): List<ReminderEntity> {
+    val zone = ZoneId.systemDefault()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    return sortRemindersByNextTrigger(reminders.filter { reminder ->
+        if (filter == "Completed") {
+            reminder.completed
+        } else if (reminder.completed) {
+            false
+        } else {
+            when (filter) {
+                "Upcoming" -> reminder.active && reminder.snoozedUntil?.let { it > now } != true &&
+                    Instant.ofEpochMilli(reminder.scheduledAt).atZone(zone).toLocalDate().isAfter(today.plusDays(1))
+                "Today" -> reminder.active && reminder.snoozedUntil?.let { it > now } != true &&
+                    reminder.scheduledAt >= now &&
+                    Instant.ofEpochMilli(reminder.scheduledAt).atZone(zone).toLocalDate() == today
+                "Snoozed" -> reminder.active && reminder.snoozedUntil?.let { it > now } == true
+                "Missed" -> reminder.id !in ringingIds && reminder.active &&
+                    reminder.dueAt?.let { it < now } != true &&
+                    (reminder.snoozedUntil ?: reminder.scheduledAt) < now
+                "Overdue" -> reminder.id !in ringingIds && reminder.dueAt?.let { it < now } == true
+                "Paused" -> !reminder.active
+                "Recurring" -> reminder.recurrenceType != "NONE"
+                "High priority" -> reminder.priority == "HIGH"
+                "Medium priority" -> reminder.priority == "DEFAULT"
+                "Low priority" -> reminder.priority == "LOW"
+                else -> true
+            }
+        }
+    })
+}
+
+internal fun homeWeekEndDate(date: LocalDate, startOfWeek: DayOfWeek): LocalDate {
+    val daysSinceWeekStart = (date.dayOfWeek.value - startOfWeek.value + 7) % 7
+    return date.plusDays((6 - daysSinceWeekStart).toLong())
+}
 
 @Composable
 private fun RingingAlarmBanner(reminders: List<ReminderEntity>, onClick: () -> Unit) {
@@ -805,9 +1255,9 @@ private fun reminderStatusPalette(status: ReminderVisualStatus): ReminderStatusP
             accent = Color(if (dark) 0xFF83C5C6 else 0xFF28676B)
         )
         ReminderVisualStatus.ACTIVE -> ReminderStatusPalette(
-            container = Color(if (dark) 0xFF20384F else 0xFFE7F0FA),
-            foreground = Color(if (dark) 0xFFA9C9EF else 0xFF2F67A5),
-            accent = Color(if (dark) 0xFF83B9F4 else 0xFF2F67A5)
+            container = Color(if (dark) 0xFF234541 else 0xFFDCEFEB),
+            foreground = Color(if (dark) 0xFFB4DED8 else 0xFF286A64),
+            accent = Color(if (dark) 0xFF91C9C2 else 0xFF68AFA7)
         )
         ReminderVisualStatus.RINGING -> ReminderStatusPalette(
             container = Color(if (dark) 0xFF3D3425 else 0xFFFFF3D8),
@@ -871,11 +1321,12 @@ private fun ReminderStatusBadge(status: ReminderVisualStatus, palette: ReminderS
 private fun reminderCardBackground(completed: Boolean, startsSoon: Boolean): Color = when {
     completed -> MaterialTheme.colorScheme.surfaceVariant
     startsSoon -> lerp(
-        MaterialTheme.colorScheme.surface,
+        if (AppPreferencesState.darkMode.value) MaterialTheme.colorScheme.surfaceContainerLow else Color.White,
         MaterialTheme.colorScheme.primaryContainer,
         if (AppPreferencesState.darkMode.value) 0.3f else 0.48f
     )
-    else -> MaterialTheme.colorScheme.surface
+    AppPreferencesState.darkMode.value -> MaterialTheme.colorScheme.surfaceContainerLow
+    else -> Color.White
 }
 
 @Composable
@@ -940,36 +1391,13 @@ fun ReminderList(reminders: List<ReminderEntity>, initialFilter: String = "All",
     var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
-    val zone = ZoneId.systemDefault()
-    val today = LocalDate.now(zone)
     val ringingIds = AppPreferencesState.ringingReminderIds.toSet()
     val filtered = remember(reminders, filter, now, ringingIds) {
-        sortRemindersByNextTrigger(reminders.filter { reminder ->
-            when (filter) {
-                "Upcoming" -> reminder.active && !reminder.completed && reminder.snoozedUntil?.let { it > now } != true &&
-                    Instant.ofEpochMilli(reminder.scheduledAt).atZone(zone).toLocalDate().isAfter(today.plusDays(1))
-                "Today" -> reminder.active && !reminder.completed && reminder.snoozedUntil?.let { it > now } != true &&
-                    reminder.scheduledAt >= now &&
-                    Instant.ofEpochMilli(reminder.scheduledAt).atZone(zone).toLocalDate() == today
-                "Snoozed" -> reminder.active && !reminder.completed && reminder.snoozedUntil?.let { it > now } == true
-                "Missed" -> reminder.id !in ringingIds && reminder.active && !reminder.completed &&
-                    reminder.dueAt?.let { it < now } != true &&
-                    (reminder.snoozedUntil ?: reminder.scheduledAt) < now
-                "Overdue" -> reminder.id !in ringingIds &&
-                    !reminder.completed && reminder.dueAt?.let { it < now } == true
-                "Paused" -> !reminder.active && !reminder.completed
-                "Completed" -> reminder.completed
-                "Recurring" -> reminder.recurrenceType != "NONE"
-                "High priority" -> reminder.priority == "HIGH"
-                "Medium priority" -> reminder.priority == "DEFAULT"
-                "Low priority" -> reminder.priority == "LOW"
-                else -> true
-            }
-        })
+        filterReminders(reminders, filter, now, ringingIds)
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-        item { LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("All", "Upcoming", "Today", "Snoozed", "Overdue", "Missed", "Paused", "Completed", "Recurring", "High priority", "Medium priority", "Low priority").forEach { option -> item { FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) } } }; Spacer(Modifier.height(10.dp)) }
+        item { LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reminderFilterOptions.forEach { option -> item { FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) } } }; Spacer(Modifier.height(10.dp)) }
         if (filtered.isEmpty()) item { EmptyState("No reminders in this category") }
         items(filtered, key = { it.id }) { reminder ->
             val palette = reminderStatusPalette(reminderVisualStatus(reminder, now))
@@ -1009,7 +1437,8 @@ private fun ReminderCardContent(
     descriptionMaxLines: Int = Int.MAX_VALUE,
     showRepeat: Boolean = false,
     occurrenceMillis: Long = reminder.scheduledAt,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    countdownLabel: String? = null
 ) {
     val statuses = reminderStateStatuses(reminder, nowMillis)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1019,6 +1448,14 @@ private fun ReminderCardContent(
                 Modifier.weight(1f),
                 fontWeight = FontWeight.SemiBold
             )
+            countdownLabel?.let {
+                Text(
+                    it,
+                    color = Color(0xFF68AFA7),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
             PriorityBadge(reminder.priority)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1210,7 +1647,7 @@ fun ReminderDetailsDialog(reminder: ReminderEntity, occurrenceMillis: Long, onDi
             }
         },
         shape = RoundedCornerShape(24.dp),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = appElevatedSurfaceColor()
     )
 }
 
@@ -1319,10 +1756,28 @@ fun SearchScreen(reminders: List<ReminderEntity>, onEdit: (ReminderEntity) -> Un
     val filtered = remember(query, reminders) {
         sortRemindersByNextTrigger(reminders.filter { it.title.contains(query, true) || it.description.contains(query, true) })
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search title or description") }, leadingIcon = { Icon(Icons.Default.Search, null) })
-        Spacer(Modifier.height(12.dp))
-        LazyColumn { if (filtered.isEmpty()) item { EmptyState("No matching reminders") } else items(filtered) { ReminderRow(it, onEdit, nowMillis = now) } }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Search title or description") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = appElevatedSurfaceColor(),
+                unfocusedContainerColor = appElevatedSurfaceColor()
+            )
+        )
+        Spacer(Modifier.height(14.dp))
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
+            if (filtered.isEmpty()) item { EmptyState("No matching reminders") }
+            else items(filtered, key = { it.id }) { ReminderRow(it, onEdit, nowMillis = now) }
+        }
     }
 }
 
@@ -1418,7 +1873,7 @@ private fun MintDatePickerDialog(
         Surface(
             modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).padding(12.dp),
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = appElevatedSurfaceColor(),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             shadowElevation = 10.dp
         ) {
@@ -1854,7 +2309,15 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
             )
             items(categories.size) { index ->
                 val (title, icon) = categories[index]
-                ElevatedCard(onClick = { onSelectCategory(title) }, modifier = Modifier.fillMaxWidth()) {
+                ElevatedCard(
+                    onClick = { onSelectCategory(title) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = appElevatedSurfaceColor()
+                    ),
+                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+                ) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
@@ -2039,18 +2502,20 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.Start
                     ) {
                         Text(
                             "App Lock",
-                            modifier = Modifier.weight(1f).clickable(enabled = appLockEnabled) {
+                            modifier = Modifier.weight(1f, fill = false).clickable(enabled = appLockEnabled) {
                                 openAppLockSettings()
                             }
                         )
+                        Spacer(Modifier.width(6.dp))
                         SettingsInfoButton(
                             "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods.",
                             title = "App Lock"
                         )
+                        Spacer(Modifier.weight(1f))
                         Switch(
                             checked = appLockEnabled,
                             onCheckedChange = { enabled ->
@@ -2172,17 +2637,25 @@ fun SettingsCard(
     infoDescription: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = appElevatedSurfaceColor(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
         Column(Modifier.padding(16.dp)) {
             if (title != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         title,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    infoDescription?.let { SettingsInfoButton(it) }
+                    infoDescription?.let {
+                        Spacer(Modifier.width(6.dp))
+                        SettingsInfoButton(it, title)
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -2197,16 +2670,31 @@ private fun SettingsLabelWithInfo(label: String, infoDescription: String) {
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-        SettingsInfoButton(infoDescription)
+        Text(label, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.width(6.dp))
+        SettingsInfoButton(infoDescription, label)
+        Spacer(Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun SettingsInfoButton(infoDescription: String, title: String = "Information") {
     var showInfo by remember { mutableStateOf(false) }
-    IconButton(onClick = { showInfo = true }) {
-        Icon(Icons.Default.Info, contentDescription = title)
+    IconButton(onClick = { showInfo = true }, modifier = Modifier.size(36.dp)) {
+        Surface(
+            modifier = Modifier.size(28.dp),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Default.Info,
+                    contentDescription = title,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
     }
     if (showInfo) {
         AlertDialog(
@@ -2328,7 +2816,7 @@ fun SettingsToggle(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label)
+        Text(label, modifier = Modifier.weight(1f, fill = false))
         infoDescription?.let { SettingsInfoButton(it) }
         Spacer(Modifier.weight(1f))
         Switch(
@@ -2766,7 +3254,7 @@ fun EditorSection(
                     ) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         Surface(
-                            color = MaterialTheme.colorScheme.surface,
+                            color = appElevatedSurfaceColor(),
                             shape = androidx.compose.foundation.shape.CircleShape
                         ) {
                             dividerAction()
@@ -2955,7 +3443,7 @@ internal fun ThemedDropdownMenu(
         Surface(
             modifier = modifier.width(IntrinsicSize.Max).widthIn(max = 320.dp),
             shape = bubbleShape,
-            color = MaterialTheme.colorScheme.surface,
+            color = appElevatedSurfaceColor(),
             contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 4.dp
         ) {
@@ -3206,7 +3694,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
             Surface(
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = appElevatedSurfaceColor(),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             ) {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -3622,7 +4110,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                             ringtoneUri?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it)) }
                         }
                         ringtonePicker.launch(intent)
-                    }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+                    }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), color = appElevatedSurfaceColor(), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Ringtone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.width(8.dp))

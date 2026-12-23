@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -158,5 +159,51 @@ class ReminderSectionsTest {
         val sorted = sortRemindersByNextTrigger(listOf(later, snoozed, completed, earlier))
 
         assertEquals(listOf(23L, 22L, 21L, 24L), sorted.map { it.id })
+    }
+
+    @Test
+    fun homeAllFilterHidesCompletedButKeepsPausedReminders() {
+        val active = reminder(31, today)
+        val paused = reminder(32, today, active = false)
+        val completed = reminder(33, today, completed = true)
+
+        val filtered = filterReminders(listOf(active, paused, completed), "All", now, emptySet())
+
+        assertEquals(listOf(active.id, paused.id), filtered.map { it.id })
+    }
+
+    @Test
+    fun homeCompletedFilterShowsOnlyCompletedReminders() {
+        val active = reminder(34, today)
+        val completed = reminder(35, today, completed = true)
+        val paused = reminder(36, today, active = false)
+
+        val filtered = filterReminders(listOf(active, completed, paused), "Completed", now, emptySet())
+
+        assertEquals(listOf(completed.id), filtered.map { it.id })
+    }
+
+    @Test
+    fun homeWeekEndsOnSaturdayWhenWeekStartsSunday() {
+        assertEquals(
+            LocalDate.of(2026, 12, 12),
+            homeWeekEndDate(LocalDate.of(2026, 12, 11), DayOfWeek.SUNDAY)
+        )
+    }
+
+    @Test
+    fun homeWeekEndsOnSundayWhenWeekStartsMonday() {
+        assertEquals(
+            LocalDate.of(2026, 12, 13),
+            homeWeekEndDate(LocalDate.of(2026, 12, 11), DayOfWeek.MONDAY)
+        )
+    }
+
+    @Test
+    fun homeWeekEndIsTodayWhenTodayIsTheLastDayOfTheSelectedWeek() {
+        assertEquals(
+            LocalDate.of(2026, 12, 12),
+            homeWeekEndDate(LocalDate.of(2026, 12, 12), DayOfWeek.SUNDAY)
+        )
     }
 }
