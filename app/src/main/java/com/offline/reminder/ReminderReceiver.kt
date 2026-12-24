@@ -105,16 +105,16 @@ class ReminderReceiver : BroadcastReceiver() {
                 val openPending = PendingIntent.getActivity(context, id.toInt() + 200000, notificationIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-                val snoozeIntent = Intent(context, SnoozeReceiver::class.java).apply { putExtra("reminder_id", id) }
-                val snoozePending = PendingIntent.getBroadcast(context, id.toInt() + 100000, snoozeIntent,
+                val dismissedSnoozeIntent = Intent(context, SnoozeReceiver::class.java).apply {
+                    putExtra("reminder_id", id)
+                }
+                val dismissedSnoozePending = PendingIntent.getBroadcast(context, id.toInt() + 100000, dismissedSnoozeIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-                val snoozeActionIntent = Intent(context, AlarmActivity::class.java).apply {
-                    putExtras(alarmActivityIntent)
+                val snoozeActionIntent = Intent(alarmActivityIntent).apply {
                     putExtra("show_snooze", true)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
-                val snoozeActionPending = PendingIntent.getActivity(context, id.toInt() + 500000, snoozeActionIntent,
+                val snoozePending = PendingIntent.getActivity(context, id.toInt() + 500000, snoozeActionIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
                 val stopIntent = Intent(context, StopReceiver::class.java).apply { putExtra("reminder_id", id) }
@@ -130,12 +130,15 @@ class ReminderReceiver : BroadcastReceiver() {
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setOnlyAlertOnce(true)
                     .setContentIntent(openPending)
-                    .setDeleteIntent(snoozePending)
+                    .setDeleteIntent(dismissedSnoozePending)
                     .setAutoCancel(!isLoudAlarm)
                     .setOngoing(isLoudAlarm)
                     .setCategory(if (isLoudAlarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
-                    .addAction(android.R.drawable.ic_media_pause, "Snooze", snoozePending)
-                    .addAction(android.R.drawable.ic_delete, "Stop", stopPending)
+
+                if (reminder.snoozeCount < snoozeLimit) {
+                    notificationBuilder.addAction(android.R.drawable.ic_media_pause, "Snooze", snoozePending)
+                }
+                notificationBuilder.addAction(android.R.drawable.ic_delete, "Stop", stopPending)
 
                 if (hideReminderDetails) {
                     notificationBuilder

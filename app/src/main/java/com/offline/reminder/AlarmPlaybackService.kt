@@ -228,11 +228,15 @@ class AlarmPlaybackService : Service() {
         if (alarms.size == 1) {
             val onlyAlarm = first
             if (onlyAlarm.snoozeCount < getSnoozeLimit()) {
-                val snoozePending = PendingIntent.getBroadcast(
+                val snoozeActionIntent = Intent(alarmScreenIntent).apply {
+                    putExtra("snooze_minutes", onlyAlarm.snoozeMinutes)
+                    putExtra("snooze_count", onlyAlarm.snoozeCount)
+                    putExtra("alarm_type", "LOUD_ALARM")
+                    putExtra("show_snooze", true)
+                }
+                val snoozePending = PendingIntent.getActivity(
                     this, requestCode(onlyAlarm.id, REQUEST_SNOOZE_OFFSET),
-                    Intent(this, SnoozeReceiver::class.java).apply {
-                        putExtra(EXTRA_REMINDER_ID, onlyAlarm.id)
-                    },
+                    snoozeActionIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 builder.addAction(android.R.drawable.ic_media_pause, "Snooze", snoozePending)

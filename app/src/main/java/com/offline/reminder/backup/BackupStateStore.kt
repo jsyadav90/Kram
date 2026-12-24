@@ -26,10 +26,8 @@ object BackupStateStore {
     private const val FOLDER_URI = "local_backup_folder_uri"
     private const val KEY_MANIFEST = "key_manifest"
     private const val STATUS = "backup_status"
-    private const val LAST_ATTEMPT = "last_attempt_at"
     private const val LAST_SUCCESS = "last_success_at"
     private const val LAST_ERROR = "last_error"
-    private const val LAST_SIZE = "last_backup_size"
     private const val PASSPHRASE_REMINDER_ENABLED = "passphrase_reminder_enabled"
 
     fun backupEnabled(context: Context): Boolean =
@@ -53,10 +51,8 @@ object BackupStateStore {
     fun keyManifest(context: Context): BackupKeyManifest? =
         prefs(context).getString(KEY_MANIFEST, null)?.let(BackupCrypto::decodeManifest)
     fun status(context: Context): String = prefs(context).getString(STATUS, "NEVER") ?: "NEVER"
-    fun lastAttempt(context: Context): Long = prefs(context).getLong(LAST_ATTEMPT, 0L)
     fun lastSuccess(context: Context): Long = prefs(context).getLong(LAST_SUCCESS, 0L)
     fun lastError(context: Context): String? = prefs(context).getString(LAST_ERROR, null)
-    fun lastSize(context: Context): Long = prefs(context).getLong(LAST_SIZE, 0L)
     fun passphraseReminderEnabled(context: Context): Boolean =
         prefs(context).getBoolean(PASSPHRASE_REMINDER_ENABLED, true)
 
@@ -117,11 +113,6 @@ object BackupStateStore {
         BackupScheduler.refresh(context)
     }
 
-    fun setPassphraseReminderEnabled(context: Context, enabled: Boolean) {
-        save(context, prefs(context).edit().putBoolean(PASSPHRASE_REMINDER_ENABLED, enabled))
-        BackupPassphraseReminderScheduler.refresh(context)
-    }
-
     fun setStatus(context: Context, status: String, error: String? = null) {
         val editor = prefs(context).edit().putString(STATUS, status)
         if (error == null) editor.remove(LAST_ERROR) else editor.putString(LAST_ERROR, error)
@@ -132,18 +123,16 @@ object BackupStateStore {
         save(
             context,
             prefs(context).edit()
-                .putLong(LAST_ATTEMPT, System.currentTimeMillis())
                 .putString(STATUS, "IN_PROGRESS")
                 .remove(LAST_ERROR)
         )
     }
 
-    fun markSuccess(context: Context, size: Long) {
+    fun markSuccess(context: Context) {
         save(
             context,
             prefs(context).edit()
                 .putLong(LAST_SUCCESS, System.currentTimeMillis())
-                .putLong(LAST_SIZE, size)
                 .putString(STATUS, "SUCCESS")
                 .remove(LAST_ERROR)
         )

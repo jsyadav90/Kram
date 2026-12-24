@@ -42,14 +42,14 @@ class BackupWorker(
                     .getPackageInfo(applicationContext.packageName, 0).versionName ?: "unknown",
                 keyId = manifest.keyId
             )
-            val size = LocalBackupStorage.write(
+            LocalBackupStorage.write(
                 context = applicationContext,
                 treeUri = treeUri,
                 manifest = manifest,
                 archive = archive,
                 masterKey = masterKey
             )
-            BackupStateStore.markSuccess(applicationContext, size)
+            BackupStateStore.markSuccess(applicationContext)
             if (automatic) BackupScheduler.enqueueNextScheduled(applicationContext)
             Result.success()
         } catch (failure: IOException) {

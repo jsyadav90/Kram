@@ -355,13 +355,6 @@ object BackupCrypto {
             require(it.formatVersion == FORMAT_VERSION) { "This backup key version is not supported." }
         }
 
-    fun encodeArchive(archive: BackupArchive): String = json.encodeToString(archive)
-
-    fun decodeArchive(value: String): BackupArchive =
-        json.decodeFromString<BackupArchive>(value).also {
-            require(it.formatVersion == FORMAT_VERSION) { "This backup format version is not supported." }
-        }
-
     fun saveLocalKey(context: Context, masterKey: ByteArray) {
         require(masterKey.size == MASTER_KEY_BYTES)
         var wrappedMaster: ByteArray? = null
@@ -402,14 +395,6 @@ object BackupCrypto {
     fun loadLocalMasterKey(context: Context): ByteArray? =
         context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE)
             .getString(LOCAL_MASTER_KEY, null)?.let { decryptLocal(decode(it)) }
-
-    fun clearLocalKeys(context: Context) {
-        check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE)
-            .edit().remove(LOCAL_MASTER_KEY).remove("wrapped_recovery_code").commit()) {
-            "Could not remove local backup key material."
-        }
-        BackupPassphraseReminderScheduler.refresh(context)
-    }
 
     private fun archiveAad(
         id: String,

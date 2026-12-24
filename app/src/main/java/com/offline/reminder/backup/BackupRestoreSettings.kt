@@ -150,7 +150,7 @@ fun BackupRestoreSettings(context: Context, onMessage: (String) -> Unit) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Backup & Restore", style = MaterialTheme.typography.titleMedium)
+        Text("Backup & Restore", style = MaterialTheme.typography.titleMedium, maxLines = 1)
         SettingsCard("Local backup") {
             SettingsToggle("Backup", enabled) { turnOn ->
                 enabled = turnOn
@@ -213,7 +213,7 @@ fun BackupRestoreSettings(context: Context, onMessage: (String) -> Unit) {
                 }
 
                 if (frequency == "WEEKLY") {
-                    Text("Day of week", style = MaterialTheme.typography.labelLarge)
+                    Text("Day of week", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)

@@ -34,6 +34,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
@@ -194,12 +196,6 @@ object AppPreferencesState {
                 .apply()
             ringingReminderIds.remove(reminderId)
         }
-    }
-
-    fun isRinging(context: Context, reminderId: Long, now: Long = System.currentTimeMillis()): Boolean {
-        val preferences = context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
-        return reminderId.toString() in preferences.getStringSet(RINGING_REMINDER_IDS_KEY, emptySet()).orEmpty() &&
-            preferences.getLong(ringingUntilKey(reminderId), 0L) > now
     }
 
     fun hasRingingReminder(context: Context, reminderId: Long): Boolean {
@@ -480,6 +476,8 @@ fun AppContent(vm: ReminderViewModel? = null) {
     var deleteTarget by remember { mutableStateOf<ReminderDeleteRequest?>(null) }
     var reactivateTarget by remember { mutableStateOf<ReminderEntity?>(null) }
     var homeFilter by remember { mutableStateOf("All") }
+    var homeSearchOpen by remember { mutableStateOf(false) }
+    var homeSearchQuery by remember { mutableStateOf("") }
     var editorDate by remember { mutableStateOf<LocalDate?>(null) }
     var detailsTarget by remember { mutableStateOf<ReminderOpenRequest?>(null) }
     var settingsCategory by remember { mutableStateOf<String?>(null) }
@@ -552,7 +550,13 @@ fun AppContent(vm: ReminderViewModel? = null) {
         }
     }
 
+    fun closeHomeSearch() {
+        homeSearchOpen = false
+        homeSearchQuery = ""
+    }
+
     fun navigateTo(next: String) {
+        if (next != "Home") closeHomeSearch()
         if (next != destination) {
             destinationHistory.add(destination)
             destination = next
@@ -571,10 +575,11 @@ fun AppContent(vm: ReminderViewModel? = null) {
         AppPreferencesState.darkMode.value = dark
     }
 
-    BackHandler(enabled = destination != "Home" || showEditor || detailsTarget != null || settingsCategory != null) {
+    BackHandler(enabled = destination != "Home" || showEditor || detailsTarget != null || settingsCategory != null || homeSearchOpen) {
         if (detailsTarget != null) detailsTarget = null
         else if (destination == "AddReminder") closeEditor()
         else if (destination == "Settings" && settingsCategory != null) settingsCategory = null
+        else if (homeSearchOpen) closeHomeSearch()
         else if (destinationHistory.isNotEmpty()) destination = destinationHistory.removeAt(destinationHistory.lastIndex)
         else destination = "Home"
     }
@@ -627,24 +632,40 @@ fun AppContent(vm: ReminderViewModel? = null) {
         },
         bottomBar = {
             if (destination != "AddReminder") {
-                AppBottomBar(
-                    destination = destination,
-                    selectedFilter = homeFilter,
-                    onHome = { navigateTo("Home") },
-                    onCalendar = { navigateTo("Calendar") },
-                    onSearch = { navigateTo("Search") },
-                    onFilter = { filter ->
-                        if (destination != "Home") navigateTo("Home")
-                        homeFilter = filter
-                    },
-                    onAdd = {
-                        homeFilter = "All"
-                        editReminder = null
-                        editorDate = null
-                        showEditor = true
-                        navigateTo("AddReminder")
+                Column {
+                    if (destination == "Home" && homeSearchOpen) {
+                        HomeSearchBar(
+                            query = homeSearchQuery,
+                            onQueryChange = { homeSearchQuery = it },
+                            onClose = ::closeHomeSearch
+                        )
                     }
-                )
+                    AppBottomBar(
+                        destination = destination,
+                        selectedFilter = homeFilter,
+                        searchActive = destination == "Home" && homeSearchOpen,
+                        onHome = {
+                            closeHomeSearch()
+                            navigateTo("Home")
+                        },
+                        onCalendar = { navigateTo("Calendar") },
+                        onSearch = {
+                            if (destination != "Home") navigateTo("Home")
+                            homeSearchOpen = true
+                        },
+                        onFilter = { filter ->
+                            if (destination != "Home") navigateTo("Home")
+                            homeFilter = filter
+                        },
+                        onAdd = {
+                            homeFilter = "All"
+                            editReminder = null
+                            editorDate = null
+                            showEditor = true
+                            navigateTo("AddReminder")
+                        }
+                    )
+                }
             }
         },
     ) { padding ->
@@ -662,10 +683,10 @@ fun AppContent(vm: ReminderViewModel? = null) {
                     "Home" -> HomeScreen(
                         reminders = reminderList,
                         selectedFilter = homeFilter,
+                        searchQuery = homeSearchQuery.takeIf { homeSearchOpen }.orEmpty(),
                         onEdit = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) }
                     )
                     "Calendar" -> CalendarScreen(reminderList, onEdit = { reminder, occurrence -> detailsTarget = ReminderOpenRequest(reminder, occurrence) }, onAdd = { date -> editReminder = null; editorDate = date; showEditor = true; navigateTo("AddReminder") })
-                    "Search" -> SearchScreen(reminderList, onEdit = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) })
                     "Settings" -> SettingsScreen(context, settingsCategory, onSelectCategory = { settingsCategory = it })
                     "AddReminder" -> AddEditReminderDialog(reminder = editReminder, initialDate = editorDate, existingReminders = reminderList, onDismiss = { closeEditor() }, onSave = { saved ->
                         if (editReminder == null) viewModel.save(saved, context) else viewModel.update(saved, context)
@@ -706,25 +727,6 @@ fun AppContent(vm: ReminderViewModel? = null) {
 }
 
 @Composable
-fun SummaryCard(title: String, count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val status = when (title) {
-        "Today" -> ReminderVisualStatus.TODAY
-        "Upcoming" -> ReminderVisualStatus.ACTIVE
-        "Snoozed" -> ReminderVisualStatus.SNOOZED
-        else -> ReminderVisualStatus.ACTIVE
-    }
-    val palette = reminderStatusPalette(status)
-    ElevatedCard(
-        onClick = onClick,
-        modifier = modifier.padding(4.dp).height(92.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = palette.container, contentColor = palette.foreground),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
-    ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.Center) { Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1); Text(count.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
-    }
-}
-
-@Composable
 private fun HomeTopBar(onSettings: () -> Unit, onToggleTheme: () -> Unit) {
     val accent = Color(0xFF68AFA7)
     Surface(color = appElevatedSurfaceColor()) {
@@ -761,6 +763,7 @@ private fun AppBottomBar(
     onCalendar: () -> Unit,
     onHome: () -> Unit,
     onSearch: () -> Unit,
+    searchActive: Boolean,
     selectedFilter: String,
     onFilter: (String) -> Unit,
     onAdd: () -> Unit
@@ -790,7 +793,7 @@ private fun AppBottomBar(
                 Icon(
                     Icons.Default.Search,
                     contentDescription = "Search",
-                    tint = if (destination == "Search") accent else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (searchActive) accent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (destination != "Settings") {
@@ -847,14 +850,39 @@ private fun AppBottomBar(
 fun HomeScreen(
     reminders: List<ReminderEntity>,
     selectedFilter: String,
+    searchQuery: String,
     onEdit: (ReminderEntity) -> Unit
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
-    val ringingIds = AppPreferencesState.ringingReminderIds.toSet()
-    val filteredReminders = remember(reminders, selectedFilter, now, ringingIds) {
-        filterReminders(reminders, selectedFilter, now, ringingIds)
+    LaunchedEffect(reminders) {
+        while (true) {
+            val currentTime = System.currentTimeMillis()
+            now = currentTime
+            val nextReminderMillis = reminders.asSequence()
+                .filterNot { it.completed }
+                .map { reminder ->
+                    reminder.snoozedUntil?.takeIf { it > currentTime } ?: reminder.scheduledAt
+                }
+                .filter { it > currentTime }
+                .minOrNull()
+            val untilSubMinute = nextReminderMillis?.minus(currentTime + 60_000L)
+            val refreshDelay = when {
+                untilSubMinute == null -> 60_000L
+                untilSubMinute <= 0L -> 1_000L
+                else -> minOf(60_000L, untilSubMinute)
+            }
+            delay(refreshDelay.coerceAtLeast(1_000L))
+        }
     }
+    val ringingIds = AppPreferencesState.ringingReminderIds.toSet()
+    val filteredReminders = remember(reminders, selectedFilter, searchQuery, now, ringingIds) {
+        val query = searchQuery.trim()
+        val matchingReminders = if (query.isBlank()) reminders else reminders.filter {
+            it.title.contains(query, ignoreCase = true) || it.description.contains(query, ignoreCase = true)
+        }
+        filterReminders(matchingReminders, selectedFilter, now, ringingIds)
+    }
+    val hasSearchQuery = searchQuery.isNotBlank()
     val sections = remember(filteredReminders, now, ringingIds) {
         classifyReminders(filteredReminders, now)
     }
@@ -870,7 +898,8 @@ fun HomeScreen(
         if (filteredReminders.isEmpty()) {
             item(key = "home-empty") {
                 EmptyState(
-                    if (selectedFilter == "Completed") "No completed reminders"
+                    if (searchQuery.isNotBlank()) "No matching reminders"
+                    else if (selectedFilter == "Completed") "No completed reminders"
                     else if (selectedFilter == "All") "No reminders yet"
                     else "No reminders in this filter"
                 )
@@ -940,7 +969,7 @@ fun HomeScreen(
                     HomeReminderSection("Paused", paused, now, onEdit, background)
                 }
             }
-            if (todayReminders.isNotEmpty() || selectedFilter == "All" || selectedFilter == "Today") {
+            if (todayReminders.isNotEmpty() || (!hasSearchQuery && (selectedFilter == "All" || selectedFilter == "Today"))) {
                 item(key = "home-today") {
                     HomeReminderSection(
                         "Today",
@@ -952,7 +981,7 @@ fun HomeScreen(
                     )
                 }
             }
-            if (thisWeek.isNotEmpty() || selectedFilter == "All" || selectedFilter == "Upcoming") {
+            if (thisWeek.isNotEmpty() || (!hasSearchQuery && (selectedFilter == "All" || selectedFilter == "Upcoming"))) {
                 item(key = "home-this-week") {
                     HomeReminderSection(
                         "This Week",
@@ -1033,9 +1062,13 @@ private fun HomeReminderSection(
 }
 
 @Composable
-private fun HomeReminderRow(reminder: ReminderEntity, nowMillis: Long, onClick: () -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun HomeReminderRow(reminder: ReminderEntity, nowMillis: Long, onLongClick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        Modifier.fillMaxWidth().combinedClickable(
+            onClick = {},
+            onLongClick = onLongClick
+        ),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         ReminderCardContent(
@@ -1049,9 +1082,14 @@ private fun HomeReminderRow(reminder: ReminderEntity, nowMillis: Long, onClick: 
     }
 }
 
-private fun homeCountdownLabel(reminder: ReminderEntity, nowMillis: Long): String? {
+internal fun homeCountdownLabel(reminder: ReminderEntity, nowMillis: Long): String? {
     val target = reminder.snoozedUntil?.takeIf { it > nowMillis } ?: reminder.scheduledAt
     if (target <= nowMillis || reminder.completed) return null
+    val remainingMillis = target - nowMillis
+    if (remainingMillis < 60_000L) {
+        val seconds = ((remainingMillis + 999L) / 1_000L).coerceIn(1L, 59L)
+        return "$seconds sec."
+    }
     val minutes = Duration.between(Instant.ofEpochMilli(nowMillis), Instant.ofEpochMilli(target)).toMinutes()
     val days = minutes / (24 * 60)
     if (days > 0) return "$days d."
@@ -1179,8 +1217,6 @@ private fun priorityLabel(priority: String): String = when (priority.uppercase()
 }
 
 private enum class ReminderVisualStatus(val label: String) {
-    TODAY("Today"),
-    TOMORROW("Tomorrow"),
     ACTIVE("Active"),
     RINGING("Ringing"),
     SNOOZED("Snoozed"),
@@ -1244,16 +1280,6 @@ private fun upcomingReminderScale(shouldPulse: Boolean): Float {
 private fun reminderStatusPalette(status: ReminderVisualStatus): ReminderStatusPalette {
     val dark = AppPreferencesState.darkMode.value
     return when (status) {
-        ReminderVisualStatus.TODAY -> ReminderStatusPalette(
-            container = Color(if (dark) 0xFF214333 else 0xFFE5F3E8),
-            foreground = Color(if (dark) 0xFFB7DEC3 else 0xFF2C6E49),
-            accent = Color(if (dark) 0xFF8ED8B0 else 0xFF2C6E49)
-        )
-        ReminderVisualStatus.TOMORROW -> ReminderStatusPalette(
-            container = Color(if (dark) 0xFF1F3E42 else 0xFFE4F2F4),
-            foreground = Color(if (dark) 0xFFA7D5D5 else 0xFF28676B),
-            accent = Color(if (dark) 0xFF83C5C6 else 0xFF28676B)
-        )
         ReminderVisualStatus.ACTIVE -> ReminderStatusPalette(
             container = Color(if (dark) 0xFF234541 else 0xFFDCEFEB),
             foreground = Color(if (dark) 0xFFB4DED8 else 0xFF286A64),
@@ -1384,49 +1410,6 @@ fun ReminderRow(
             }
         }
     }
-}
-
-@Composable
-fun ReminderList(reminders: List<ReminderEntity>, initialFilter: String = "All", onDetails: (ReminderEntity) -> Unit = {}) {
-    var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
-    val ringingIds = AppPreferencesState.ringingReminderIds.toSet()
-    val filtered = remember(reminders, filter, now, ringingIds) {
-        filterReminders(reminders, filter, now, ringingIds)
-    }
-
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-        item { LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reminderFilterOptions.forEach { option -> item { FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) }) } } }; Spacer(Modifier.height(10.dp)) }
-        if (filtered.isEmpty()) item { EmptyState("No reminders in this category") }
-        items(filtered, key = { it.id }) { reminder ->
-            val palette = reminderStatusPalette(reminderVisualStatus(reminder, now))
-            val startsSoon = reminderStartsSoon(reminder, now, reminder.scheduledAt)
-            val targetBackground = reminderCardBackground(reminder.completed, startsSoon)
-            val cardBackground by animateColorAsState(targetBackground, tween(600), label = "reminder-card-background")
-            val focusScale = upcomingReminderScale(startsSoon)
-            ElevatedCard(
-                onClick = { onDetails(reminder) },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).scale(focusScale),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = cardBackground
-                )
-            ) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).alpha(if (reminder.completed) 0.62f else 1f)) {
-                    Box(
-                        Modifier.width(4.dp).fillMaxHeight()
-                            .background(palette.accent, RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
-                    )
-                    Column(Modifier.weight(1f).padding(10.dp)) { ReminderRowContent(reminder, now) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ReminderRowContent(reminder: ReminderEntity, nowMillis: Long = System.currentTimeMillis()) {
-    ReminderCardContent(reminder, modifier = Modifier.padding(4.dp), nowMillis = nowMillis)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1749,34 +1732,32 @@ private fun ReminderDeleteDialog(
 }
 
 @Composable
-fun SearchScreen(reminders: List<ReminderEntity>, onEdit: (ReminderEntity) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
-    val filtered = remember(query, reminders) {
-        sortRemindersByNextTrigger(reminders.filter { it.title.contains(query, true) || it.description.contains(query, true) })
-    }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Search title or description") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = appElevatedSurfaceColor(),
-                unfocusedContainerColor = appElevatedSurfaceColor()
-            )
-        )
-        Spacer(Modifier.height(14.dp))
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
+private fun HomeSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(color = appElevatedSurfaceColor(), shadowElevation = 4.dp) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (filtered.isEmpty()) item { EmptyState("No matching reminders") }
-            else items(filtered, key = { it.id }) { ReminderRow(it, onEdit, nowMillis = now) }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Search title or description") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = appElevatedSurfaceColor(),
+                    unfocusedContainerColor = appElevatedSurfaceColor()
+                )
+            )
+            IconButton(onClick = onClose) {
+                Icon(Icons.Default.Close, contentDescription = "Close search")
+            }
         }
     }
 }
@@ -1858,8 +1839,10 @@ private fun MintDatePickerDialog(
     onDismiss: () -> Unit,
     onSelectDate: (LocalDate) -> Unit
 ) {
-    var visibleMonth by remember(initialDate) { mutableStateOf(YearMonth.from(initialDate)) }
-    var selectedDate by remember(initialDate) { mutableStateOf(initialDate) }
+    val today = LocalDate.now()
+    val selectableInitialDate = initialDate.coerceAtLeast(today)
+    var visibleMonth by remember(initialDate, today) { mutableStateOf(YearMonth.from(selectableInitialDate)) }
+    var selectedDate by remember(initialDate, today) { mutableStateOf(selectableInitialDate) }
     val weekStart = AppPreferencesState.startOfWeek.intValue
     val firstDay = visibleMonth.atDay(1)
     val startOffset = (firstDay.dayOfWeek.value - weekStart + 7) % 7
@@ -1936,13 +1919,23 @@ private fun MintDatePickerDialog(
                                 if (dayNumber in 1..daysInMonth) {
                                     val date = visibleMonth.atDay(dayNumber)
                                     val isSelected = selectedDate == date
-                                    val isToday = date == LocalDate.now()
+                                    val isToday = date == today
+                                    val isPast = date.isBefore(today)
                                     Surface(
                                         onClick = { selectedDate = date },
+                                        enabled = !isPast,
                                         modifier = Modifier.weight(1f).aspectRatio(1f).padding(2.dp),
                                         shape = androidx.compose.foundation.shape.CircleShape,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.primary
+                                            isPast -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                            else -> Color.Transparent
+                                        },
+                                        contentColor = when {
+                                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                                            isPast -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        },
                                         border = if (isToday && !isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
@@ -1972,7 +1965,8 @@ private fun MintDatePickerDialog(
                     ) { Text("Cancel") }
                     Button(
                         onClick = { onSelectDate(selectedDate) },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        enabled = !selectedDate.isBefore(today)
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -2321,7 +2315,14 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
-                        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
                         Icon(Icons.Default.ChevronRight, null)
                     }
                 }
@@ -2332,19 +2333,37 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
         if (selectedCategory == "General settings") item { SettingsCard(null) {
             SettingsToggle("Dark theme", dark) { dark = it; prefs.edit().putBoolean("dark", it).apply(); AppPreferencesState.darkMode.value = it }
             SettingsToggle("24-hour time", twentyFour) { twentyFour = it; prefs.edit().putBoolean("24h", it).apply(); AppPreferencesState.use24Hour.value = it }
-            Text("Date format", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Date format",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("MMM d, yyyy", "dd/MM/yyyy", "yyyy-MM-dd").forEach { pattern ->
                     FilterChip(selected = datePattern == pattern, onClick = { datePattern = pattern; AppPreferencesState.datePattern.value = pattern; prefs.edit().putString("date_pattern", pattern).apply() }, label = { Text(when (pattern) { "dd/MM/yyyy" -> "D/M/Y"; "yyyy-MM-dd" -> "Y-M-D"; else -> "M D, Y" }) }, modifier = Modifier.weight(1f))
                 }
             }
-            Text("Start of week", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Start of week",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(DayOfWeek.MONDAY, DayOfWeek.SUNDAY).forEach { day ->
                     FilterChip(selected = weekStart == day.value, onClick = { weekStart = day.value; AppPreferencesState.startOfWeek.intValue = day.value; prefs.edit().putInt("start_of_week", day.value).apply() }, label = { Text(day.name.lowercase().replaceFirstChar { it.uppercase() }) })
                 }
             }
-            Text("Default reminder type", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Default reminder type",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("NOTIFICATION" to "Notification", "LOUD_ALARM" to "Alarm").forEach { (type, label) ->
                     FilterChip(selected = defaultAlarmType == type, onClick = { defaultAlarmType = type; prefs.edit().putString("default_alarm_type", type).apply() }, label = { Text(label) }, modifier = Modifier.weight(1f))
@@ -2404,11 +2423,24 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text("Maximum snoozes per reminder occurrence", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "Maximum snoozes per reminder occurrence",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(1 to "1", 2 to "2", 3 to "3", 5 to "5", 10 to "10").forEach { (limit, label) -> FilterChip(selected = snoozeLimit == limit, onClick = { snoozeLimit = limit; prefs.edit().putInt("snooze_limit", limit).apply() }, label = { Text(label) }) } }
         } }
         if (selectedCategory == "Alarm & sound") item { SettingsCard(null) {
-            Text("Ringing duration", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Ringing duration",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1, 2, 5, 10, 30).forEach { minutes -> FilterChip(selected = alarmRingMinutes == minutes, onClick = { alarmRingMinutes = minutes; prefs.edit().putInt("alarm_ring_minutes", minutes).apply() }, label = { Text("${minutes}m") }, modifier = Modifier.weight(1f)) }
             }
@@ -2470,7 +2502,13 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
             ) { notificationsEnabled = it; prefs.edit().putBoolean("notifications_enabled", it).apply() }
             SettingsToggle("Sound", notificationSound) { notificationSound = it; prefs.edit().putBoolean("notification_sound", it).apply() }
             SettingsToggle("Vibration", notificationVibration) { notificationVibration = it; prefs.edit().putBoolean("notification_vibration", it).apply() }
-            Text("When notification is tapped", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "When notification is tapped",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = openAlarmFromNotification, onClick = { openAlarmFromNotification = true; prefs.edit().putString("notification_behavior", "ALARM_SCREEN").apply() }, label = { Text("Alarm screen") })
                 FilterChip(selected = !openAlarmFromNotification, onClick = { openAlarmFromNotification = false; prefs.edit().putString("notification_behavior", "APP").apply() }, label = { Text("Home screen") })
@@ -2502,20 +2540,21 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Start
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             "App Lock",
-                            modifier = Modifier.weight(1f, fill = false).clickable(enabled = appLockEnabled) {
+                            modifier = Modifier.weight(1f).clickable(enabled = appLockEnabled) {
                                 openAppLockSettings()
-                            }
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(6.dp))
                         SettingsInfoButton(
                             "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods.",
                             title = "App Lock"
                         )
-                        Spacer(Modifier.weight(1f))
                         Switch(
                             checked = appLockEnabled,
                             onCheckedChange = { enabled ->
@@ -2648,9 +2687,12 @@ fun SettingsCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         title,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     infoDescription?.let {
                         Spacer(Modifier.width(6.dp))
@@ -2668,12 +2710,18 @@ fun SettingsCard(
 private fun SettingsLabelWithInfo(label: String, infoDescription: String) {
     Row(
         Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(label, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge)
-        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
         SettingsInfoButton(infoDescription, label)
-        Spacer(Modifier.weight(1f))
     }
 }
 
@@ -2699,6 +2747,7 @@ private fun SettingsInfoButton(infoDescription: String, title: String = "Informa
     if (showInfo) {
         AlertDialog(
             onDismissRequest = { showInfo = false },
+            containerColor = appElevatedSurfaceColor(),
             title = { Text(title) },
             text = { Text(infoDescription) },
             confirmButton = {
@@ -2814,23 +2863,23 @@ fun SettingsToggle(
 ) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(label, modifier = Modifier.weight(1f, fill = false))
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
         infoDescription?.let { SettingsInfoButton(it) }
-        Spacer(Modifier.weight(1f))
         Switch(
             checked = checked,
             onCheckedChange = onChecked,
             modifier = Modifier.semantics { contentDescription = label }
         )
     }
-}
-
-private fun formatManualTime(hour: Int, minute: Int, use24Hour: Boolean): String = if (use24Hour) {
-    String.format(Locale.US, "%02d:%02d", hour, minute)
-} else {
-    LocalTime.of(hour, minute).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
 }
 
 internal fun isFutureSchedule(scheduledAt: Long, now: Long = System.currentTimeMillis()) = scheduledAt > now
@@ -4080,7 +4129,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
             } }
             if (showAdditionalOptions && alarmType == "LOUD_ALARM") item { EditorSection("Sound & Vibration") {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth()) {
                     val soundChipColors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,

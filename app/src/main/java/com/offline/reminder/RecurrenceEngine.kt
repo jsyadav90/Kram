@@ -197,6 +197,4 @@ object RecurrenceEngine {
         }
         return occurrences
     }
-
-    fun missedSince(reminder: ReminderEntity, now: Long): Boolean = reminder.active && !reminder.completed && reminder.scheduledAt < now
 }

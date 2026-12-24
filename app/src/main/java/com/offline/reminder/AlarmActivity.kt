@@ -40,6 +40,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.offline.reminder.data.ReminderDatabase
 import com.offline.reminder.data.ReminderEntity
 import com.offline.reminder.security.AppLockManager
@@ -99,7 +101,7 @@ class AlarmActivity : ComponentActivity() {
         AppPreferencesState.datePattern.value = preferences.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
         AppPreferencesState.startOfWeek.intValue = preferences.getInt("start_of_week", java.time.DayOfWeek.SUNDAY.value)
         val use24Hour = AppPreferencesState.use24Hour.value
-        if (showSnoozeInitially) AlarmPlaybackService.silence(this, id)
+        if (showSnoozeInitially && alarmType == "LOUD_ALARM") AlarmPlaybackService.silence(this, id)
         setContent {
             OfflineReminderTheme {
                 var activeReminders by remember { mutableStateOf<List<ReminderEntity>>(emptyList()) }
@@ -110,7 +112,7 @@ class AlarmActivity : ComponentActivity() {
                         activeReminders = emptyList()
                         finish()
                     } else {
-                        val ids = if (ringingIds.isEmpty()) listOf(id) else ringingIds
+                        val ids = if (showSnoozeInitially) listOf(id) else if (ringingIds.isEmpty()) listOf(id) else ringingIds
                         val loadedReminders = withContext(Dispatchers.IO) {
                             val dao = ReminderDatabase.get(this@AlarmActivity).reminderDao()
                             ids.mapNotNull { dao.getById(it) }.filter { !it.completed }
@@ -152,6 +154,7 @@ class AlarmActivity : ComponentActivity() {
                                 if ((reminder?.alarmType ?: alarmType) == "LOUD_ALARM") {
                                     AlarmPlaybackService.resume(this, selectedReminderId)
                                 }
+                                if (showSnoozeInitially) finish()
                             },
                             onStop = { stopReminder(selectedReminderId, closeWhenDone = true) },
                             onSnoozeUntil = { until -> snoozeReminder(selectedReminderId, until) }
@@ -174,7 +177,9 @@ class AlarmActivity : ComponentActivity() {
             putExtra("snooze_until", until)
         })
         AlarmPlaybackService.stop(this, id)
-        if (AppPreferencesState.ringingReminderIds.size <= 1) finish()
+        if (intent.getBooleanExtra("show_snooze", false) ||
+            AppPreferencesState.ringingReminderIds.size <= 1
+        ) finish()
     }
 
     private fun stopReminder(id: Long, closeWhenDone: Boolean) {
@@ -200,11 +205,9 @@ class AlarmActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AlarmScreen(title: String, description: String, priority: String, alarmType: String, dueAt: Long?, reminder: ReminderEntity?, snoozeCount: Int, snoozeLimit: Int, defaultSnoozeMinutes: Int, use24Hour: Boolean, showSnoozeInitially: Boolean, onSnoozeOptions: () -> Unit, onResumeAlarm: () -> Unit, onStop: () -> Unit, onSnoozeUntil: (Long) -> Unit) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    var showSnooze by remember(showSnoozeInitially) { mutableStateOf(showSnoozeInitially) }
     val dragOffset = remember { Animatable(0f) }
     val arrowOffset = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -212,6 +215,9 @@ private fun AlarmScreen(title: String, description: String, priority: String, al
     val shownDueAt = if (reminder != null) reminder.dueAt else dueAt
     val effectiveSnoozeCount = reminder?.snoozeCount ?: snoozeCount
     val canSnooze = effectiveSnoozeCount < snoozeLimit
+    var showSnooze by remember(showSnoozeInitially, canSnooze) {
+        mutableStateOf(showSnoozeInitially && canSnooze)
+    }
     val shownTitle = reminder?.title ?: title
     val shownDescription = reminder?.description ?: description
     val shownPriority = reminder?.priority ?: priority
@@ -382,13 +388,16 @@ private fun AlarmScreen(title: String, description: String, priority: String, al
     }
 
     if (showSnooze) {
-        ModalBottomSheet(onDismissRequest = { showSnooze = false; onResumeAlarm() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            SnoozeSheet(dueAt = shownDueAt, defaultSnoozeMinutes = defaultSnoozeMinutes, use24Hour = use24Hour, onSnoozeUntil = { until -> showSnooze = false; onSnoozeUntil(until) }, onCancel = { showSnooze = false; onResumeAlarm() })
-        }
+        SnoozeDialog(
+            dueAt = shownDueAt,
+            defaultSnoozeMinutes = defaultSnoozeMinutes,
+            use24Hour = use24Hour,
+            onSnoozeUntil = { until -> showSnooze = false; onSnoozeUntil(until) },
+            onCancel = { showSnooze = false; onResumeAlarm() }
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MultiAlarmScreen(
     reminders: List<ReminderEntity>,
@@ -459,84 +468,191 @@ private fun MultiAlarmScreen(
     }
 
     snoozingReminder?.let { reminder ->
-        ModalBottomSheet(
-            onDismissRequest = { snoozingReminder = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ) {
-            SnoozeSheet(
-                dueAt = reminder.dueAt,
-                defaultSnoozeMinutes = reminder.snoozeMinutes,
-                use24Hour = use24Hour,
-                onSnoozeUntil = { until ->
-                    snoozingReminder = null
-                    onSnoozeUntil(reminder, until)
-                },
-                onCancel = { snoozingReminder = null }
-            )
-        }
+        SnoozeDialog(
+            dueAt = reminder.dueAt,
+            defaultSnoozeMinutes = reminder.snoozeMinutes,
+            use24Hour = use24Hour,
+            onSnoozeUntil = { until ->
+                snoozingReminder = null
+                onSnoozeUntil(reminder, until)
+            },
+            onCancel = { snoozingReminder = null }
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SnoozeSheet(dueAt: Long?, defaultSnoozeMinutes: Int, use24Hour: Boolean, onSnoozeUntil: (Long) -> Unit, onCancel: () -> Unit) {
-    var currentTime by remember { mutableStateOf(System.currentTimeMillis()) }
-    var relativeBase by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var selectedMinutes by remember { mutableIntStateOf(defaultSnoozeMinutes.coerceIn(1, 525600)) }
-    var customValue by remember { mutableStateOf("15") }
+private fun SnoozeDialog(
+    dueAt: Long?,
+    defaultSnoozeMinutes: Int,
+    use24Hour: Boolean,
+    onSnoozeUntil: (Long) -> Unit,
+    onCancel: () -> Unit
+) {
+    var currentTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val initialSnoozeMinutes = defaultSnoozeMinutes.coerceIn(1, 525600)
+    val quickPresetMinutes = setOf(5, 10, 15, 30, 60)
+    var selectedMinutes by remember { mutableIntStateOf(initialSnoozeMinutes) }
+    var customValue by remember {
+        mutableStateOf(
+            if (initialSnoozeMinutes in quickPresetMinutes) "15" else initialSnoozeMinutes.toString()
+        )
+    }
     var customUnit by remember { mutableStateOf("Minutes") }
+    var customSelected by remember { mutableStateOf(initialSnoozeMinutes !in quickPresetMinutes) }
     var selectionError by remember { mutableStateOf(false) }
     var showDueWarning by remember { mutableStateOf(false) }
     var showCustomUnits by remember { mutableStateOf(false) }
-    val selectedNextAlarm = relativeBase + selectedMinutes * 60_000L
-    val snoozeAt = remember(selectedNextAlarm) { LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(selectedNextAlarm), java.time.ZoneId.systemDefault()) }
-    LaunchedEffect(Unit) { while (true) { currentTime = System.currentTimeMillis(); delay(1000) } }
-
-    fun confirmSnooze() {
-        if (selectedNextAlarm <= System.currentTimeMillis()) {
-            selectionError = true
-        } else if (dueAt != null && selectedNextAlarm > dueAt) {
-            showDueWarning = true
-        } else {
-            onSnoozeUntil(selectedNextAlarm)
+    var pendingSnoozeUntil by remember { mutableStateOf<Long?>(null) }
+    val unitFactor = when (customUnit) {
+        "Hours" -> 60
+        "Days" -> 1440
+        "Weeks" -> 10080
+        else -> 1
+    }
+    val customMinutes = customValue.toIntOrNull()
+        ?.takeIf { it in 1..525600 / unitFactor }
+        ?.times(unitFactor)
+    val selectedDuration = if (customSelected) customMinutes else selectedMinutes
+    val selectedNextAlarm = selectedDuration?.let { currentTime + it * 60_000L }
+    val snoozeAt = selectedNextAlarm?.let {
+        LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), java.time.ZoneId.systemDefault())
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            currentTime = System.currentTimeMillis()
+            delay(1000)
         }
     }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Snooze reminder", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        Text("Choose when it should ring again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val options = listOf(5 to "5 minutes", 10 to "10 minutes", 15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour")
-        Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f), shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Quick snooze", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                options.chunked(2).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { (minutes, label) ->
-                            val selected = selectedMinutes == minutes
-                            OutlinedButton(onClick = { selectedMinutes = minutes; relativeBase = System.currentTimeMillis(); selectionError = false }, Modifier.weight(1f).heightIn(min = 48.dp), colors = ButtonDefaults.outlinedButtonColors(containerColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface, contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface), border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) { Text(label) }
+    fun confirmSnooze() {
+        val duration = if (customSelected) customMinutes else selectedMinutes
+        if (duration == null) {
+            selectionError = true
+        } else {
+            val snoozeUntil = System.currentTimeMillis() + duration * 60_000L
+            if (dueAt != null && snoozeUntil > dueAt) {
+                pendingSnoozeUntil = snoozeUntil
+                showDueWarning = true
+            } else {
+                onSnoozeUntil(snoozeUntil)
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            Modifier.fillMaxWidth(0.90f).widthIn(max = 420.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp
+        ) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    Modifier.size(56.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Notifications,
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Text(
+                    "Snooze reminder",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                val quickOptions = listOf(
+                    listOf(5 to "5 Min", 10 to "10 Min", 15 to "15 Min"),
+                    listOf(30 to "30 Min", 60 to "1 Hour")
+                )
+                quickOptions.forEach { rowOptions ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowOptions.forEach { (minutes, label) ->
+                            val onSelect = {
+                                selectedMinutes = minutes
+                                customSelected = false
+                                selectionError = false
+                            }
+                            if (selectedMinutes == minutes && !customSelected) {
+                                Button(
+                                    onClick = onSelect,
+                                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.AccessTime, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(label, maxLines = 1)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onSelect,
+                                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Icon(Icons.Default.AccessTime, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(label, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-        Surface(color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.62f), shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                Text("Custom snooze", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(customValue, { value ->
-                        customValue = value.filter(Char::isDigit).take(4)
-                        val factor = when (customUnit) { "Hours" -> 60; "Days" -> 1440; "Weeks" -> 10080; else -> 1 }
-                        val custom = customValue.toIntOrNull()?.takeIf { it in 1..525600 / factor }?.times(factor)
-                        if (custom != null) { selectedMinutes = custom; relativeBase = System.currentTimeMillis() }
-                        selectionError = false
-                    }, Modifier.weight(1f), placeholder = { Text("Value") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customValue,
+                        onValueChange = { value ->
+                            customValue = value.filter(Char::isDigit).take(6)
+                            customSelected = true
+                            selectionError = false
+                        },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        leadingIcon = { Icon(Icons.Default.AccessTime, contentDescription = null) },
+                        placeholder = { Text("15") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                        )
+                    )
                     Box {
-                        OutlinedButton(onClick = { showCustomUnits = true }) { Text(customUnit); Icon(Icons.Default.ArrowDropDown, null) }
+                        OutlinedButton(
+                            onClick = { showCustomUnits = true },
+                            modifier = Modifier.height(52.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(if (customUnit == "Minutes") "Min" else customUnit)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose duration unit")
+                        }
                         ThemedDropdownMenu(
                             expanded = showCustomUnits,
                             onDismissRequest = { showCustomUnits = false },
-                            modifier = Modifier.widthIn(min = 112.dp).heightIn(max = 240.dp)
+                            modifier = Modifier.widthIn(min = 120.dp).heightIn(max = 240.dp)
                         ) {
                             val units = listOf("Minutes", "Hours", "Days", "Weeks")
                             units.forEachIndexed { index, unit ->
@@ -551,8 +667,8 @@ private fun SnoozeSheet(dueAt: Long?, defaultSnoozeMinutes: Int, use24Hour: Bool
                                     selected = customUnit == unit,
                                     onClick = {
                                         customUnit = unit
-                                        val factor = when (unit) { "Hours" -> 60; "Days" -> 1440; "Weeks" -> 10080; else -> 1 }
-                                        customValue.toIntOrNull()?.takeIf { it in 1..525600 / factor }?.times(factor)?.let { selectedMinutes = it; relativeBase = System.currentTimeMillis() }
+                                        customSelected = true
+                                        selectionError = false
                                         showCustomUnits = false
                                     },
                                     icon = icon
@@ -562,24 +678,70 @@ private fun SnoozeSheet(dueAt: Long?, defaultSnoozeMinutes: Int, use24Hour: Bool
                         }
                     }
                 }
-                val value = customValue.toIntOrNull()
-                val factor = when (customUnit) { "Hours" -> 60; "Days" -> 1440; "Weeks" -> 10080; else -> 1 }
-                val customMinutes = value?.takeIf { it in 1..525600 / factor }?.times(factor)
-                TextButton(onClick = { customMinutes?.let { selectedMinutes = it; relativeBase = System.currentTimeMillis(); selectionError = false } }, enabled = customMinutes != null) { Text("Use custom time") }
+
+                if (selectionError) {
+                    Text(
+                        "Enter a valid snooze duration.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Notifications,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            snoozeAt?.format(
+                                DateTimeFormatter.ofPattern(
+                                    if (use24Hour) "EEE, MMM d · HH:mm" else "EEE, MMM d · h:mm a"
+                                )
+                            )?.let { "Next alarm: $it" } ?: "Enter a valid duration to preview",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onCancel,
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                    ) { Text("Cancel") }
+                    Button(
+                        onClick = ::confirmSnooze,
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                    ) { Text("Snooze") }
+                }
             }
         }
-        if (selectionError) Text("Choose a valid snooze duration.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp)) {
-            Text("Next alarm: ${snoozeAt.format(DateTimeFormatter.ofPattern(if (use24Hour) "EEE, MMM d · HH:mm" else "EEE, MMM d · h:mm a"))}", Modifier.fillMaxWidth().padding(12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextButton(onClick = onCancel, Modifier.weight(1f)) { Text("Cancel") }
-            Button(onClick = ::confirmSnooze, Modifier.weight(1f)) { Text("Snooze") }
-        }
-        Spacer(Modifier.height(12.dp))
     }
 
     if (showDueWarning) {
-        AlertDialog(onDismissRequest = { showDueWarning = false }, title = { Text("Snooze past due date?") }, text = { Text("The selected alarm time is later than this reminder's due date.") }, confirmButton = { TextButton(onClick = { showDueWarning = false; onSnoozeUntil(selectedNextAlarm) }) { Text("Snooze anyway") } }, dismissButton = { TextButton(onClick = { showDueWarning = false }) { Text("Change time") } })
+        AlertDialog(
+            onDismissRequest = { showDueWarning = false },
+            title = { Text("Snooze past due date?") },
+            text = { Text("The selected alarm time is later than this reminder's due date.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDueWarning = false
+                    pendingSnoozeUntil?.let(onSnoozeUntil)
+                }) { Text("Snooze anyway") }
+            },
+            dismissButton = { TextButton(onClick = { showDueWarning = false }) { Text("Change time") } }
+        )
     }
 }

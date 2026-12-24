@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
@@ -24,15 +23,13 @@ class BackupPassphraseReminderWorker(
         }
 
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "Backup security reminders",
-                    NotificationManager.IMPORTANCE_DEFAULT
-                )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                "Backup security reminders",
+                NotificationManager.IMPORTANCE_DEFAULT
             )
-        }
+        )
         val openApp = PendingIntent.getActivity(
             applicationContext,
             NOTIFICATION_ID,

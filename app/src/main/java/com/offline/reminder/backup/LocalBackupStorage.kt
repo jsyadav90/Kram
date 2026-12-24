@@ -129,7 +129,7 @@ object LocalBackupStorage {
         manifest: BackupKeyManifest,
         archive: BackupArchive,
         masterKey: ByteArray
-    ): Long {
+    ) {
         val folder = getOrCreateBackupFolder(context, treeUri)
         val name = "$BACKUP_FILE_PREFIX${archive.createdAt}-${archive.backupId}.json"
         val documentUri = DocumentsContract.createDocument(
@@ -171,7 +171,6 @@ object LocalBackupStorage {
                     throw IOException("The new backup was verified, but an older backup file could not be replaced.")
                 }
             }
-        return contents.size.toLong()
     }
 
     private fun rootDocumentUri(treeUri: Uri): Uri =

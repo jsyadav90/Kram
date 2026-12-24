@@ -184,6 +184,21 @@ class ReminderSectionsTest {
     }
 
     @Test
+    fun homeCountdownShowsSecondsUnderOneMinute() {
+        val reminder = reminder(37, today).copy(scheduledAt = now + 59_000L)
+
+        assertEquals("59 sec.", homeCountdownLabel(reminder, now))
+        assertEquals("1 sec.", homeCountdownLabel(reminder.copy(scheduledAt = now + 1L), now))
+    }
+
+    @Test
+    fun homeCountdownKeepsMinutesAtOneMinuteOrMore() {
+        val reminder = reminder(38, today).copy(scheduledAt = now + 60_000L)
+
+        assertEquals("1 m.", homeCountdownLabel(reminder, now))
+    }
+
+    @Test
     fun homeWeekEndsOnSaturdayWhenWeekStartsSunday() {
         assertEquals(
             LocalDate.of(2026, 12, 12),
