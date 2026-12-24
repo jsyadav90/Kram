@@ -13,6 +13,19 @@ import com.offline.reminder.data.ReminderDatabase
 import com.offline.reminder.security.AppLockManager
 import kotlinx.coroutines.*
 
+internal fun shouldUseForegroundAlarm(
+    alarmType: String,
+    reminderNotificationsEnabled: Boolean,
+    notificationsEnabled: Boolean,
+    soundEnabled: Boolean,
+    vibrationEnabled: Boolean
+): Boolean =
+    alarmType == "LOUD_ALARM" ||
+        (alarmType == "NOTIFICATION" &&
+            reminderNotificationsEnabled &&
+            notificationsEnabled &&
+            (soundEnabled || vibrationEnabled))
+
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra("reminder_id", -1)
@@ -65,12 +78,23 @@ class ReminderReceiver : BroadcastReceiver() {
                 val silentReminder = false
                 val notificationSoundEnabled = !silentReminder && reminder.soundEnabled && preferences.getBoolean("notification_sound", true)
                 val notificationVibrationEnabled = !silentReminder && preferences.getBoolean("notification_vibration", true)
+                val notificationsEnabled = preferences.getBoolean("notifications_enabled", true)
+                val appManagedAlarm = shouldUseForegroundAlarm(
+                    alarmType = reminder.alarmType,
+                    reminderNotificationsEnabled = reminder.notificationEnabled,
+                    notificationsEnabled = notificationsEnabled,
+                    soundEnabled = notificationSoundEnabled,
+                    vibrationEnabled = reminder.vibrationEnabled && notificationVibrationEnabled
+                )
                 val channelId = "reminders_${reminder.alarmType}_${if (notificationSoundEnabled) 1 else 0}_${if (notificationVibrationEnabled) 1 else 0}"
                 val importance = if (reminder.alarmType == "NONE") NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_HIGH
                 val channel = NotificationChannel(channelId, "Reminders", importance).apply {
                     description = "Reminder notifications"
                     enableVibration(reminder.vibrationEnabled && notificationVibrationEnabled)
-                    val audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+                    val audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
                     setSound(if (notificationSoundEnabled) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) else null, audioAttributes)
                 }
                 manager.createNotificationChannel(channel)
@@ -153,18 +177,25 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
                 val notification = notificationBuilder.build()
 
-                if (!isLoudAlarm && reminder.notificationEnabled && preferences.getBoolean("notifications_enabled", true)) {
+                if (!appManagedAlarm && reminder.notificationEnabled && notificationsEnabled) {
                     manager.notify(id.toInt(), notification)
                 }
 
-                if (isLoudAlarm) {
+                if (appManagedAlarm) {
                     val alarmIntent = Intent(context, AlarmPlaybackService::class.java).apply {
                         putExtra("reminder_id", id)
                         putExtra("snooze_minutes", reminder.snoozeMinutes)
                         putExtra("title", reminder.title)
                         putExtra("description", reminder.description)
-                        putExtra("sound_enabled", reminder.soundEnabled)
-                        putExtra("vibration_enabled", reminder.vibrationEnabled)
+                        putExtra(
+                            "sound_enabled",
+                            if (isLoudAlarm) reminder.soundEnabled else notificationSoundEnabled
+                        )
+                        putExtra(
+                            "vibration_enabled",
+                            if (isLoudAlarm) reminder.vibrationEnabled
+                            else reminder.vibrationEnabled && notificationVibrationEnabled
+                        )
                         putExtra("ringtone_uri", reminder.ringtoneUri)
                         putExtra("due_at", reminder.dueAt ?: -1L)
                         putExtra("priority", reminder.priority)

@@ -7,11 +7,17 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
@@ -26,6 +32,7 @@ class AlarmPlaybackService : Service() {
         val soundEnabled: Boolean,
         val vibrationEnabled: Boolean,
         val ringtoneUri: String?,
+        val alarmType: String,
         val snoozeMinutes: Int,
         val snoozeCount: Int
     )
@@ -36,21 +43,23 @@ class AlarmPlaybackService : Service() {
     private var vibrator: Vibrator? = null
     private var isVibrating = false
     private var soundSilenced = false
+    private var mediaSession: MediaSession? = null
+    private var volumeProvider: VolumeProvider? = null
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val refreshMediaSession = object : Runnable {
+        override fun run() {
+            updateMediaSession()
+            if (activeAlarms.isNotEmpty()) handler.postDelayed(this, MEDIA_SESSION_REFRESH_MS)
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_SILENCE -> {
                 if (activeAlarms.isNotEmpty()) {
-                    soundSilenced = true
-                    stopRingtone()
+                    silenceActiveAlarms()
                 } else stopSelf(startId)
-                return START_NOT_STICKY
-            }
-            ACTION_RESUME -> {
-                if (intent.getLongExtra(EXTRA_REMINDER_ID, -1L) in activeAlarms) {
-                    soundSilenced = false
-                    startRingtoneIfNeeded()
-                } else if (activeAlarms.isEmpty()) stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
@@ -72,8 +81,12 @@ class AlarmPlaybackService : Service() {
                 description = alarmIntent.getStringExtra("description") ?: "",
                 soundEnabled = alarmIntent.getBooleanExtra("sound_enabled", true),
                 vibrationEnabled = alarmIntent.getBooleanExtra("vibration_enabled", true),
-                ringtoneUri = alarmIntent.getStringExtra("ringtone_uri")
-                    ?: preferences.getString("default_ringtone_uri", null),
+                ringtoneUri = alarmIntent.getStringExtra("ringtone_uri")?.takeIf {
+                    alarmIntent.getStringExtra("alarm_type") == "LOUD_ALARM"
+                } ?: if (alarmIntent.getStringExtra("alarm_type") == "LOUD_ALARM") {
+                    preferences.getString("default_ringtone_uri", null)
+                } else null,
+                alarmType = alarmIntent.getStringExtra("alarm_type") ?: "LOUD_ALARM",
                 snoozeMinutes = alarmIntent.getIntExtra("snooze_minutes", 10).coerceIn(1, 525600),
                 snoozeCount = alarmIntent.getIntExtra("snooze_count", 0)
             )
@@ -88,6 +101,9 @@ class AlarmPlaybackService : Service() {
         updateForegroundNotification()
         startRingtoneIfNeeded()
         updateVibration()
+        updateMediaSession()
+        handler.removeCallbacks(refreshMediaSession)
+        handler.postDelayed(refreshMediaSession, MEDIA_SESSION_REFRESH_MS)
         return START_NOT_STICKY
     }
 
@@ -105,13 +121,20 @@ class AlarmPlaybackService : Service() {
                 null
             }
         }
-        val fallback = RingtoneManager.getRingtone(
-            this,
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        )
+        val soundType = if (alarm.alarmType == "LOUD_ALARM") {
+            RingtoneManager.TYPE_ALARM
+        } else {
+            RingtoneManager.TYPE_NOTIFICATION
+        }
+        val fallback = RingtoneManager.getDefaultUri(soundType)?.let {
+            RingtoneManager.getRingtone(this, it)
+        }
         ringtone = selected ?: fallback
         audioReminderId = alarm.id
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ringtone?.isLooping = true
+        }
+        if (alarm.alarmType == "LOUD_ALARM" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ringtone?.volume = getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
                 .getInt("alarm_volume", 100).coerceIn(0, 100) / 100f
         }
@@ -124,8 +147,64 @@ class AlarmPlaybackService : Service() {
         audioReminderId = null
     }
 
+    private fun silenceActiveAlarms() {
+        soundSilenced = true
+        stopRingtone()
+        vibrator?.cancel()
+        isVibrating = false
+        volumeProvider?.currentVolume = 0
+    }
+
+    private fun updateMediaSession() {
+        if (activeAlarms.isEmpty()) {
+            releaseMediaSession()
+            return
+        }
+        val session = mediaSession ?: MediaSession(this, "MyTickReminder").also { created ->
+            val provider = object : VolumeProvider(
+                VOLUME_CONTROL_RELATIVE,
+                MAX_REMOTE_VOLUME,
+                MAX_REMOTE_VOLUME
+            ) {
+                override fun onAdjustVolume(direction: Int) {
+                    if (direction != 0 && !audioManager.isMusicActive) {
+                        handler.post {
+                            if (activeAlarms.isNotEmpty()) silenceActiveAlarms()
+                        }
+                    }
+                }
+            }
+            volumeProvider = provider
+            created.setPlaybackToRemote(provider)
+            created.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, 0, 1f)
+                    .setActions(PlaybackState.ACTION_PAUSE)
+                    .build()
+            )
+            created.setCallback(object : MediaSession.Callback() {
+                override fun onPause() {
+                    if (!audioManager.isMusicActive) handler.post { silenceActiveAlarms() }
+                }
+            })
+            mediaSession = created
+        }
+        val canHandleVolume = !audioManager.isMusicActive
+        if (session.isActive != canHandleVolume) session.isActive = canHandleVolume
+        if (canHandleVolume && soundSilenced) volumeProvider?.currentVolume = 0
+        else if (canHandleVolume) volumeProvider?.currentVolume = MAX_REMOTE_VOLUME
+    }
+
+    private fun releaseMediaSession() {
+        handler.removeCallbacks(refreshMediaSession)
+        mediaSession?.isActive = false
+        mediaSession?.release()
+        mediaSession = null
+        volumeProvider = null
+    }
+
     private fun updateVibration() {
-        val shouldVibrate = activeAlarms.values.any { it.vibrationEnabled }
+        val shouldVibrate = !soundSilenced && activeAlarms.values.any { it.vibrationEnabled }
         if (shouldVibrate && !isVibrating) {
             vibrator = getSystemService(Vibrator::class.java)
             vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 700, 300), 0))
@@ -147,6 +226,7 @@ class AlarmPlaybackService : Service() {
         updateVibration()
         if (activeAlarms.isEmpty()) {
             stopForeground(STOP_FOREGROUND_REMOVE)
+            releaseMediaSession()
             stopSelf()
         } else {
             startRingtoneIfNeeded()
@@ -162,6 +242,7 @@ class AlarmPlaybackService : Service() {
         vibrator?.cancel()
         isVibrating = false
         stopForeground(STOP_FOREGROUND_REMOVE)
+        releaseMediaSession()
         stopSelf()
     }
 
@@ -169,7 +250,11 @@ class AlarmPlaybackService : Service() {
         if (activeAlarms.isEmpty()) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Loud alarms", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(CHANNEL_ID, "Active reminders", NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
         )
         val alarms = activeAlarms.values.toList()
         val first = alarms.first()
@@ -190,11 +275,6 @@ class AlarmPlaybackService : Service() {
             this, REQUEST_OPEN_ALARMS, contentIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val fullScreenPending = PendingIntent.getActivity(
-            this, REQUEST_FULL_SCREEN,
-            Intent(alarmScreenIntent),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val hideReminderDetails = AppLockManager.isEnabled(this)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
@@ -202,16 +282,22 @@ class AlarmPlaybackService : Service() {
                 if (hideReminderDetails) "MyTick"
                 else if (alarms.size == 1) first.title else "${alarms.size} reminders are ringing"
             )
-            .setContentText(if (hideReminderDetails) "Reminder is due" else alarms.joinToString { it.title })
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentText(
+                if (hideReminderDetails) "Reminder is due"
+                else if (alarms.size == 1) first.description.ifBlank { "Reminder is due" }
+                else alarms.joinToString { it.title }
+            )
+            .setCategory(
+                if (alarms.any { it.alarmType == "LOUD_ALARM" }) {
+                    NotificationCompat.CATEGORY_ALARM
+                } else {
+                    NotificationCompat.CATEGORY_REMINDER
+                }
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setContentIntent(contentPending)
-            .also {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || manager.canUseFullScreenIntent()) {
-                    it.setFullScreenIntent(fullScreenPending, true)
-                }
-            }
 
         if (hideReminderDetails) {
             builder
@@ -231,7 +317,7 @@ class AlarmPlaybackService : Service() {
                 val snoozeActionIntent = Intent(alarmScreenIntent).apply {
                     putExtra("snooze_minutes", onlyAlarm.snoozeMinutes)
                     putExtra("snooze_count", onlyAlarm.snoozeCount)
-                    putExtra("alarm_type", "LOUD_ALARM")
+                    putExtra("alarm_type", onlyAlarm.alarmType)
                     putExtra("show_snooze", true)
                 }
                 val snoozePending = PendingIntent.getActivity(
@@ -262,6 +348,7 @@ class AlarmPlaybackService : Service() {
         stopRingtone()
         vibrator?.cancel()
         isVibrating = false
+        releaseMediaSession()
         super.onDestroy()
     }
 
@@ -269,17 +356,17 @@ class AlarmPlaybackService : Service() {
 
     companion object {
         private const val TAG = "AlarmPlaybackService"
-        private const val CHANNEL_ID = "loud_alarm"
+        private const val CHANNEL_ID = "active_reminders_v2"
         private const val NOTIFICATION_ID = 9001
         private const val REQUEST_OPEN_ALARMS = 9002
-        private const val REQUEST_FULL_SCREEN = 9003
         private const val REQUEST_TIMEOUT_OFFSET = 700000
         private const val REQUEST_SNOOZE_OFFSET = 500000
         private const val REQUEST_STOP_OFFSET = 400000
+        private const val MEDIA_SESSION_REFRESH_MS = 500L
+        private const val MAX_REMOTE_VOLUME = 100
         private const val EXTRA_REMINDER_ID = "reminder_id"
         const val ACTION_STOP = "com.offline.reminder.action.STOP_ALARM"
         const val ACTION_SILENCE = "com.offline.reminder.action.SILENCE_ALARM"
-        const val ACTION_RESUME = "com.offline.reminder.action.RESUME_ALARM"
 
         fun stop(context: Context, reminderId: Long) {
             val intent = Intent(context, AlarmPlaybackService::class.java).setAction(ACTION_STOP)
@@ -291,14 +378,6 @@ class AlarmPlaybackService : Service() {
             context.startService(
                 Intent(context, AlarmPlaybackService::class.java)
                     .setAction(ACTION_SILENCE)
-                    .putExtra(EXTRA_REMINDER_ID, reminderId)
-            )
-        }
-
-        fun resume(context: Context, reminderId: Long) {
-            context.startService(
-                Intent(context, AlarmPlaybackService::class.java)
-                    .setAction(ACTION_RESUME)
                     .putExtra(EXTRA_REMINDER_ID, reminderId)
             )
         }

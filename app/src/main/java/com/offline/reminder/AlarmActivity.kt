@@ -2,6 +2,7 @@ package com.offline.reminder
 
 import android.os.Bundle
 import android.os.Build
+import android.media.AudioManager
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -64,7 +65,8 @@ class AlarmActivity : ComponentActivity() {
         val isVolumeKey = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
             event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
-        if (AppPreferencesState.ringingReminderIds.isNotEmpty() && isVolumeKey) {
+        val musicIsActive = getSystemService(AudioManager::class.java).isMusicActive
+        if (AppPreferencesState.ringingReminderIds.isNotEmpty() && isVolumeKey && !musicIsActive) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 AlarmPlaybackService.silence(this, AppPreferencesState.ringingReminderIds.first())
             }
@@ -94,14 +96,15 @@ class AlarmActivity : ComponentActivity() {
             .getInt("snooze_limit", intent.getIntExtra("snooze_limit", 5))
             .let { if (it < 1) 5 else it }
         val showSnoozeInitially = intent.getBooleanExtra("show_snooze", false)
-        val alarmType = intent.getStringExtra("alarm_type") ?: "NOTIFICATION"
         val preferences = getSharedPreferences("reminder_settings", MODE_PRIVATE)
         AppPreferencesState.darkMode.value = preferences.getBoolean("dark", false)
         AppPreferencesState.use24Hour.value = preferences.getBoolean("24h", false)
         AppPreferencesState.datePattern.value = preferences.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
         AppPreferencesState.startOfWeek.intValue = preferences.getInt("start_of_week", java.time.DayOfWeek.SUNDAY.value)
         val use24Hour = AppPreferencesState.use24Hour.value
-        if (showSnoozeInitially && alarmType == "LOUD_ALARM") AlarmPlaybackService.silence(this, id)
+        if (showSnoozeInitially && id in AppPreferencesState.ringingReminderIds) {
+            AlarmPlaybackService.silence(this, id)
+        }
         setContent {
             OfflineReminderTheme {
                 var activeReminders by remember { mutableStateOf<List<ReminderEntity>>(emptyList()) }
@@ -131,6 +134,9 @@ class AlarmActivity : ComponentActivity() {
                             reminders = activeReminders,
                             snoozeLimit = snoozeLimit,
                             use24Hour = use24Hour,
+                            onSnoozeOptions = { reminderId ->
+                                AlarmPlaybackService.silence(this, reminderId)
+                            },
                             onSnoozeUntil = { reminder, until -> snoozeReminder(reminder.id, until) },
                             onStop = { reminder -> stopReminder(reminder.id, closeWhenDone = false) }
                         )
@@ -141,7 +147,6 @@ class AlarmActivity : ComponentActivity() {
                             alarmTitle,
                             alarmDescription,
                             priority,
-                            alarmType,
                             if (hideReminderDetails) null else dueAt,
                             reminder,
                             reminder?.snoozeCount ?: snoozeCount,
@@ -150,12 +155,7 @@ class AlarmActivity : ComponentActivity() {
                             use24Hour,
                             showSnoozeInitially,
                             onSnoozeOptions = { AlarmPlaybackService.silence(this, selectedReminderId) },
-                            onResumeAlarm = {
-                                if ((reminder?.alarmType ?: alarmType) == "LOUD_ALARM") {
-                                    AlarmPlaybackService.resume(this, selectedReminderId)
-                                }
-                                if (showSnoozeInitially) finish()
-                            },
+                            onCancelSnooze = { if (showSnoozeInitially) finish() },
                             onStop = { stopReminder(selectedReminderId, closeWhenDone = true) },
                             onSnoozeUntil = { until -> snoozeReminder(selectedReminderId, until) }
                         )
@@ -206,7 +206,7 @@ class AlarmActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AlarmScreen(title: String, description: String, priority: String, alarmType: String, dueAt: Long?, reminder: ReminderEntity?, snoozeCount: Int, snoozeLimit: Int, defaultSnoozeMinutes: Int, use24Hour: Boolean, showSnoozeInitially: Boolean, onSnoozeOptions: () -> Unit, onResumeAlarm: () -> Unit, onStop: () -> Unit, onSnoozeUntil: (Long) -> Unit) {
+private fun AlarmScreen(title: String, description: String, priority: String, dueAt: Long?, reminder: ReminderEntity?, snoozeCount: Int, snoozeLimit: Int, defaultSnoozeMinutes: Int, use24Hour: Boolean, showSnoozeInitially: Boolean, onSnoozeOptions: () -> Unit, onCancelSnooze: () -> Unit, onStop: () -> Unit, onSnoozeUntil: (Long) -> Unit) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     val dragOffset = remember { Animatable(0f) }
     val arrowOffset = remember { Animatable(0f) }
@@ -393,7 +393,7 @@ private fun AlarmScreen(title: String, description: String, priority: String, al
             defaultSnoozeMinutes = defaultSnoozeMinutes,
             use24Hour = use24Hour,
             onSnoozeUntil = { until -> showSnooze = false; onSnoozeUntil(until) },
-            onCancel = { showSnooze = false; onResumeAlarm() }
+            onCancel = { showSnooze = false; onCancelSnooze() }
         )
     }
 }
@@ -403,6 +403,7 @@ private fun MultiAlarmScreen(
     reminders: List<ReminderEntity>,
     snoozeLimit: Int,
     use24Hour: Boolean,
+    onSnoozeOptions: (Long) -> Unit,
     onSnoozeUntil: (ReminderEntity, Long) -> Unit,
     onStop: (ReminderEntity) -> Unit
 ) {
@@ -452,7 +453,10 @@ private fun MultiAlarmScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { snoozingReminder = reminder },
+                                onClick = {
+                                    onSnoozeOptions(reminder.id)
+                                    snoozingReminder = reminder
+                                },
                                 enabled = reminder.snoozeCount < snoozeLimit,
                                 modifier = Modifier.weight(1f)
                             ) { Text("Snooze") }
