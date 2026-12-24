@@ -3194,12 +3194,12 @@ fun EditorSection(
         "Priority" -> Icons.Default.Flag
         "Repeat" -> Icons.Default.Repeat
         "Sound & Vibration" -> Icons.Default.VolumeUp
-        "Custom interval", "Repeat every", "Monthly day", "Yearly date", "Repeat on", "Repeat end date (optional)" -> Icons.Default.Repeat
+        "Custom interval", "Interval Every", "Repeat every", "Monthly day", "Yearly date", "Repeat on", "Repeat end date (optional)" -> Icons.Default.Repeat
         else -> null
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
             val compact = maxWidth < 220.dp || fontScale > 1.15f ||
-                title == "Repeat on" || title == "Yearly date"
+                title == "Repeat on"
         val sectionContent: @Composable ColumnScope.() -> Unit = {
             when {
                 title.isBlank() || fullWidth -> content()
@@ -3356,16 +3356,36 @@ private fun ReminderDateTimePickerRow(
 @Composable
 private fun CompactRepeatNumberField(
     value: String,
-    label: String,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
     onValueChange: (String) -> Unit
 ) {
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    var fieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    LaunchedEffect(value) {
+        if (fieldValue.text != value) {
+            fieldValue = TextFieldValue(value, TextRange(value.length))
+        }
+    }
     androidx.compose.foundation.text.BasicTextField(
-        value = value,
-        onValueChange = { onValueChange(it.filter(Char::isDigit)) },
-        modifier = modifier.heightIn(min = 44.dp),
+        value = fieldValue,
+        onValueChange = { updatedValue ->
+            val filteredText = updatedValue.text.filter(Char::isDigit)
+            val selection = if (filteredText == value) {
+                TextRange(filteredText.length)
+            } else {
+                val selectionStart = updatedValue.text.take(updatedValue.selection.start).count(Char::isDigit)
+                val selectionEnd = updatedValue.text.take(updatedValue.selection.end).count(Char::isDigit)
+                TextRange(selectionStart, selectionEnd)
+            }
+            fieldValue = TextFieldValue(filteredText, selection)
+            onValueChange(filteredText)
+        },
+        modifier = modifier.heightIn(min = 44.dp).onFocusChanged { focusState ->
+            if (focusState.isFocused) {
+                fieldValue = fieldValue.copy(selection = TextRange(fieldValue.text.length))
+            }
+        },
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
         singleLine = true,
@@ -3373,20 +3393,13 @@ private fun CompactRepeatNumberField(
         cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
         decorationBox = { innerTextField ->
             OutlinedTextFieldDefaults.DecorationBox(
-                value = value,
+                value = fieldValue.text,
                 innerTextField = innerTextField,
                 enabled = true,
                 singleLine = true,
                 visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
                 interactionSource = interactionSource,
                 isError = isError,
-                prefix = {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
             )
         }
@@ -3858,6 +3871,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                                 selected = selected,
                                 onClick = {
                                     recurrence = value
+                                    if (value == "DAILY") intervalError = false
                                     if (value == "WEEKLY" && selectedWeekdays.isEmpty()) selectedWeekdays = setOf(dateTime.dayOfWeek.name)
                                     showRepeatOptions = false
                                 },
@@ -3868,7 +3882,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             } }
-            if (showAdditionalOptions && repeatEnabled && recurrence == "CUSTOM") item { EditorSection("Custom interval", iconHighlighted = repeatEnabled) {
+            if (showAdditionalOptions && repeatEnabled && recurrence == "CUSTOM") item { EditorSection("Interval Every", iconHighlighted = repeatEnabled) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val chooseUnit: @Composable (Boolean) -> Unit = { fillWidth ->
                         EditorSelectionDropdown(
@@ -3897,7 +3911,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                     if (maxWidth < repeatInlineThreshold * 0.75f) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactRepeatNumberField(intervalInput, "Every", Modifier.fillMaxWidth(), isError = intervalError) {
+                            CompactRepeatNumberField(intervalInput, Modifier.fillMaxWidth(), isError = intervalError) {
                                 intervalInput = it.take(3).let { text -> text.toIntOrNull()?.coerceIn(1, 365)?.toString() ?: text }
                                 intervalError = false
                             }
@@ -3905,23 +3919,13 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                         }
                     } else {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CompactRepeatNumberField(intervalInput, "Every", Modifier.weight(1f), isError = intervalError) {
+                            CompactRepeatNumberField(intervalInput, Modifier.weight(1f), isError = intervalError) {
                                 intervalInput = it.take(3).let { text -> text.toIntOrNull()?.coerceIn(1, 365)?.toString() ?: text }
                                 intervalError = false
                             }
                             chooseUnit(false)
                         }
                     }
-                }
-                if (intervalError) Text("Enter a value between 1 and 365.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-            } }
-            if (showAdditionalOptions && repeatEnabled && recurrence == "DAILY") item { EditorSection("Repeat every", iconHighlighted = repeatEnabled) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CompactRepeatNumberField(intervalInput, "Every", Modifier.weight(1f), isError = intervalError) {
-                        intervalInput = it.take(3).let { text -> text.toIntOrNull()?.coerceIn(1, 365)?.toString() ?: text }
-                        intervalError = false
-                    }
-                    Text("Days", style = MaterialTheme.typography.labelLarge)
                 }
                 if (intervalError) Text("Enter a value between 1 and 365.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             } }
@@ -3979,6 +3983,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val yearlyDateInlineThreshold = 160.dp * fontScale
                     val fields: @Composable RowScope.() -> Unit = {
                         EditorSelectionDropdown(
                             value = Month.of(yearlyMonth).getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
@@ -3997,7 +4002,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                             menuContent = dayMenuContent
                         )
                     }
-                    if (maxWidth < repeatInlineThreshold) {
+                    if (maxWidth < yearlyDateInlineThreshold) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             EditorSelectionDropdown(
                                 value = Month.of(yearlyMonth).getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
@@ -4131,14 +4136,14 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 ) { Text("Cancel") }
                 Button(onClick = {
         if (title.isBlank()) { titleError = true } else {
-            val usesInterval = recurrence == "DAILY" || recurrence == "CUSTOM"
+            val usesInterval = recurrence == "CUSTOM"
             val parsedInterval = intervalInput.toIntOrNull()?.takeIf { it in 1..365 }
             if (usesInterval && parsedInterval == null) {
                 showAdditionalOptions = true
                 intervalError = true
                 return@Button
             }
-            val savedInterval = parsedInterval ?: interval
+            val savedInterval = if (recurrence == "DAILY") 1 else parsedInterval ?: interval
             val millis = dateTime.toInstant().toEpochMilli()
             if (!isFutureSchedule(millis)) {
                 timeError = true
