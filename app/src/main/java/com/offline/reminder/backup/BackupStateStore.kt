@@ -43,9 +43,16 @@ object BackupStateStore {
     fun scheduleMinute(context: Context): Int = prefs(context).getInt(SCHEDULE_MINUTE, 0)
     fun weeklyDay(context: Context): Int = prefs(context).getInt(WEEKLY_DAY, 1)
     fun monthlyDate(context: Context): Int = prefs(context).getInt(MONTHLY_DATE, 1)
-    fun backupReady(context: Context): Boolean =
-        folderUri(context) != null && prefs(context).contains(KEY_MANIFEST) &&
-            BackupCrypto.hasLocalMasterKey(context)
+    fun backupReady(context: Context): Boolean {
+        val folder = folderUri(context) ?: return false
+        val folderAccessAvailable = context.contentResolver.persistedUriPermissions.any { permission ->
+            permission.uri == folder && permission.isReadPermission && permission.isWritePermission
+        }
+        val manifest = keyManifest(context) ?: return false
+        return folderAccessAvailable &&
+            BackupCrypto.hasLocalMasterKey(context) &&
+            BackupCrypto.hasRecoveryQuestions(manifest)
+    }
     fun folderUri(context: Context): Uri? =
         prefs(context).getString(FOLDER_URI, null)?.let(Uri::parse)
     fun keyManifest(context: Context): BackupKeyManifest? =
@@ -77,12 +84,20 @@ object BackupStateStore {
         BackupPassphraseReminderScheduler.refresh(context)
     }
 
+    fun clearBackupSecurity(context: Context) {
+        BackupCrypto.removeLocalMasterKey(context)
+        restoreManifest(context, null)
+    }
+
     fun setAutomaticEnabled(context: Context, enabled: Boolean) {
         save(context, prefs(context).edit().putBoolean(AUTO_ENABLED, enabled))
         BackupScheduler.refresh(context)
     }
 
     fun setBackupEnabled(context: Context, enabled: Boolean) {
+        check(!enabled || backupReady(context)) {
+            "Choose a backup folder and configure a passkey and recovery questions before enabling Local backup."
+        }
         save(context, prefs(context).edit().putBoolean(BACKUP_ENABLED, enabled))
         setAutomaticEnabled(context, enabled)
         if (enabled) BackupScheduler.enqueueAutomaticNow(context)

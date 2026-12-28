@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarToday
@@ -97,7 +98,10 @@ class AlarmActivity : ComponentActivity() {
             .let { if (it < 1) 5 else it }
         val showSnoozeInitially = intent.getBooleanExtra("show_snooze", false)
         val preferences = getSharedPreferences("reminder_settings", MODE_PRIVATE)
-        AppPreferencesState.darkMode.value = preferences.getBoolean("dark", false)
+        val systemDark = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        ThemeManager.initialize(this, systemDark)
         AppPreferencesState.use24Hour.value = preferences.getBoolean("24h", false)
         AppPreferencesState.datePattern.value = preferences.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
         AppPreferencesState.startOfWeek.intValue = preferences.getInt("start_of_week", java.time.DayOfWeek.SUNDAY.value)
@@ -237,7 +241,7 @@ private fun AlarmScreen(title: String, description: String, priority: String, du
     }
 
     Box(Modifier.fillMaxSize()) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {}
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
         Column(
             Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -548,38 +552,43 @@ private fun SnoozeDialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        AppPopupSurface(
             Modifier.fillMaxWidth(0.90f).widthIn(max = 420.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
+            shape = RoundedCornerShape(24.dp)
         ) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.Start
             ) {
-                Surface(
-                    Modifier.size(56.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        Modifier.size(40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Notifications,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Snooze reminder",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(onClick = onCancel, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close snooze dialog")
                     }
                 }
-                Text(
-                    "Snooze reminder",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
 
                 val quickOptions = listOf(
                     listOf(5 to "5 Min", 10 to "10 Min", 15 to "15 Min"),
@@ -735,7 +744,7 @@ private fun SnoozeDialog(
     }
 
     if (showDueWarning) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showDueWarning = false },
             title = { Text("Snooze past due date?") },
             text = { Text("The selected alarm time is later than this reminder's due date.") },

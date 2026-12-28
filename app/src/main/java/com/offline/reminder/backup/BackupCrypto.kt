@@ -83,6 +83,7 @@ object BackupCrypto {
     private const val LOCAL_KEY_ALIAS = "MyTick_backup_local_master"
     private const val LOCAL_PREFERENCES = "backup_local_keys"
     private const val LOCAL_MASTER_KEY = "wrapped_master_key"
+    private const val LOCAL_RECOVERY_CODE = "wrapped_recovery_code"
     private const val LOCAL_AAD = "MyTick local backup key v1"
     private val random = SecureRandom()
     private val json = Json {
@@ -362,7 +363,7 @@ object BackupCrypto {
             wrappedMaster = encryptLocal(masterKey)
             check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE).edit()
                 .putString(LOCAL_MASTER_KEY, encode(wrappedMaster))
-                .remove("wrapped_recovery_code")
+                .remove(LOCAL_RECOVERY_CODE)
                 .commit()) { "Could not safely save the local backup key." }
         } finally {
             wrappedMaster?.fill(0)
@@ -376,7 +377,7 @@ object BackupCrypto {
             wrappedMaster = encryptLocal(masterKey)
             check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE).edit()
                 .putString(LOCAL_MASTER_KEY, encode(wrappedMaster))
-                .remove("wrapped_recovery_code")
+                .remove(LOCAL_RECOVERY_CODE)
                 .commit()) { "Could not safely save local backup key." }
         } finally {
             wrappedMaster?.fill(0)
@@ -385,7 +386,12 @@ object BackupCrypto {
 
     fun removeLocalMasterKey(context: Context) {
         check(context.getSharedPreferences(LOCAL_PREFERENCES, Context.MODE_PRIVATE)
-            .edit().remove(LOCAL_MASTER_KEY).commit()) { "Could not remove the local backup key." }
+            .edit()
+            .remove(LOCAL_MASTER_KEY)
+            .remove(LOCAL_RECOVERY_CODE)
+            .commit()) { "Could not remove the local backup key." }
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (keyStore.containsAlias(LOCAL_KEY_ALIAS)) keyStore.deleteEntry(LOCAL_KEY_ALIAS)
         BackupPassphraseReminderScheduler.refresh(context)
     }
 

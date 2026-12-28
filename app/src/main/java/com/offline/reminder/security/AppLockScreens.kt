@@ -4,7 +4,10 @@ import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,18 +19,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,16 +48,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.offline.reminder.AppAlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import android.content.Context
 import android.content.ContextWrapper
+import com.offline.reminder.SettingsScreenHeader
+import com.offline.reminder.SettingsPageContent
+import com.offline.reminder.ThemeManager
+import com.offline.reminder.SettingsIconTile
+import com.offline.reminder.settingsPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,7 +125,7 @@ fun AppLockUnlockScreen(
         if (AppLockManager.hasDeviceAuthentication(context)) add("BIOMETRIC" to "Device lock")
     }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(24.dp),
             verticalArrangement = Arrangement.Center,
@@ -230,7 +247,7 @@ fun AppLockSettingsPasswordDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("App Lock password") },
         text = {
@@ -291,6 +308,7 @@ fun AppLockSettingsPasswordDialog(
 
 @Composable
 fun AppLockSettingsPage(
+    dark: Boolean,
     timeoutMinutes: Int,
     onTimeoutChange: (Int) -> Unit,
     onBack: () -> Unit,
@@ -316,6 +334,15 @@ fun AppLockSettingsPage(
     var pinConfirm by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val cardColor = palette.card
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val secondaryColor = palette.secondary
+    val iconBackground = palette.iconBackground
+    val infoBackground = ThemeManager.palette(dark).iconBackground
+    val methodBorder = palette.divider
 
     fun closePage() {
         if (!passwordSet) onSetupCancelled() else onBack()
@@ -355,102 +382,184 @@ fun AppLockSettingsPage(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = ::closePage) { Text("Back") }
-            Text("App Lock", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        }
-        Text(
-            "Set an App Password first. You can then add an App PIN, Pattern, or your device’s own authentication method.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 14.dp)
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "App Lock",
+            subtitle = "Set a password, PIN, pattern or device authentication",
+            dark = dark,
+            onBack = ::closePage,
+            trailingIcon = Icons.Default.Lock
         )
-
-        LockMethodCard(
-            title = "Password",
-            subtitle = "Required fallback and authorization for App Lock settings.",
-            isSet = passwordSet,
-            enabled = true,
-            onClick = {
-                passwordError = null
-                passwordDialogMode = if (passwordSet) "CHANGE" else "SET"
-            }
-        )
-        LockMethodCard(
-            title = "PIN",
-            subtitle = "Set a 6–12 digit App PIN.",
-            isSet = pinSet,
-            enabled = passwordSet,
-            onClick = { requestSecondary("PIN") },
-            onRemove = if (pinSet) {
-                {
-                    try {
-                        AppLockManager.clearPin(context)
-                        pinSet = false
-                        onMessage("App PIN removed.")
-                    } catch (failure: Exception) {
-                        onMessage(failure.message ?: "Could not remove the App PIN.")
-                    }
-                }
-            } else null
-        )
-        LockMethodCard(
-            title = "Pattern",
-            subtitle = "Connect at least 4 different dots.",
-            isSet = patternSet,
-            enabled = passwordSet,
-            onClick = { requestSecondary("PATTERN") },
-            onRemove = if (patternSet) {
-                {
-                    try {
-                        AppLockManager.clearPattern(context)
-                        patternSet = false
-                        onMessage("App Pattern removed.")
-                    } catch (failure: Exception) {
-                        onMessage(failure.message ?: "Could not remove the App Pattern.")
-                    }
-                }
-            } else null
-        )
-        LockMethodCard(
-            title = "Device authentication",
-            subtitle = "Uses the device’s available screen credential or biometric.",
-            isSet = deviceAuthenticationSet,
-            enabled = passwordSet,
-            onClick = { requestSecondary("DEVICE_AUTH") },
-            onRemove = if (deviceAuthenticationSet) {
-                {
-                    try {
-                        AppLockManager.clearDeviceAuthentication(context)
-                        deviceAuthenticationSet = false
-                        onMessage("Device authentication removed.")
-                    } catch (failure: Exception) {
-                        onMessage(failure.message ?: "Could not remove device authentication.")
-                    }
-                }
-            } else null
-        )
-        Text(
-            "Android decides which configured option to show, such as fingerprint, face, PIN, pattern, or device password. MyTick does not store your device credential.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 8.dp)
-        )
-
-        if (passwordSet) {
-            Spacer(Modifier.height(8.dp))
-            Text("Lock again", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
-                listOf(0 to "Immediately", 1 to "1 min", 5 to "5 min", 15 to "15 min").forEach { (minutes, label) ->
-                    FilterChip(
-                        selected = timeoutMinutes == minutes,
-                        onClick = { onTimeoutChange(minutes) },
-                        label = { Text(label) }
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxSize().padding(top = 76.dp),
+        ) {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(infoBackground, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Info,
+                        contentDescription = null,
+                        tint = primaryGreen,
+                        modifier = Modifier.size(25.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Set an app password first. You can then add a PIN, Pattern, or use your device’s authentication method.",
+                        color = secondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
                     )
                 }
+
+                AppLockMethodCard(
+                    icon = Icons.Default.Lock,
+                    title = "Password",
+                    subtitle = "Required fallback and authorization for App Lock settings.",
+                    status = if (passwordSet) "Set" else "Not set",
+                    isSet = passwordSet,
+                    enabled = true,
+                    dark = dark,
+                    borderColor = methodBorder,
+                    labelColor = labelColor,
+                    secondaryColor = secondaryColor,
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    onClick = {
+                        passwordError = null
+                        passwordDialogMode = if (passwordSet) "CHANGE" else "SET"
+                    }
+                )
+                AppLockMethodCard(
+                    icon = Icons.Default.Dialpad,
+                    title = "PIN",
+                    subtitle = "Set a 6–12 digit App PIN.",
+                    status = if (!passwordSet) "Set password first" else if (pinSet) "Set" else "Not set",
+                    isSet = pinSet,
+                    enabled = passwordSet,
+                    dark = dark,
+                    borderColor = methodBorder,
+                    labelColor = labelColor,
+                    secondaryColor = secondaryColor,
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    onClick = { requestSecondary("PIN") },
+                    onRemove = if (pinSet) {
+                        {
+                            try {
+                                AppLockManager.clearPin(context)
+                                pinSet = false
+                                onMessage("App PIN removed.")
+                            } catch (failure: Exception) {
+                                onMessage(failure.message ?: "Could not remove the App PIN.")
+                            }
+                        }
+                    } else null
+                )
+                AppLockMethodCard(
+                    icon = Icons.Default.Gesture,
+                    title = "Pattern",
+                    subtitle = "Connect at least 4 different dots.",
+                    status = if (!passwordSet) "Set password first" else if (patternSet) "Set" else "Not set",
+                    isSet = patternSet,
+                    enabled = passwordSet,
+                    dark = dark,
+                    borderColor = methodBorder,
+                    labelColor = labelColor,
+                    secondaryColor = secondaryColor,
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    onClick = { requestSecondary("PATTERN") },
+                    onRemove = if (patternSet) {
+                        {
+                            try {
+                                AppLockManager.clearPattern(context)
+                                patternSet = false
+                                onMessage("App Pattern removed.")
+                            } catch (failure: Exception) {
+                                onMessage(failure.message ?: "Could not remove the App Pattern.")
+                            }
+                        }
+                    } else null
+                )
+                AppLockMethodCard(
+                    icon = Icons.Default.Fingerprint,
+                    title = "Device authentication",
+                    subtitle = "Use your device’s available credential (e.g., Fingerprint, Face, or Device PIN).",
+                    status = if (!passwordSet) "Set password first" else if (deviceAuthenticationSet) "Set" else "Not set",
+                    isSet = deviceAuthenticationSet,
+                    enabled = passwordSet,
+                    dark = dark,
+                    borderColor = methodBorder,
+                    labelColor = labelColor,
+                    secondaryColor = secondaryColor,
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    onClick = { requestSecondary("DEVICE_AUTH") },
+                    onRemove = if (deviceAuthenticationSet) {
+                        {
+                            try {
+                                AppLockManager.clearDeviceAuthentication(context)
+                                deviceAuthenticationSet = false
+                                onMessage("Device authentication removed.")
+                            } catch (failure: Exception) {
+                                onMessage(failure.message ?: "Could not remove device authentication.")
+                            }
+                        }
+                    } else null
+                )
+
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(infoBackground, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.VerifiedUser,
+                        contentDescription = null,
+                        tint = primaryGreen,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Android decides which configured option to show, such as fingerprint, face, PIN, pattern, or device password. MyTick does not store your device credential.",
+                        color = secondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+
+                if (passwordSet) {
+                    Text("Lock again", color = labelColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(0 to "Immediately", 1 to "1 min", 5 to "5 min", 15 to "15 min").forEach { (minutes, label) ->
+                            FilterChip(
+                                selected = timeoutMinutes == minutes,
+                                onClick = { onTimeoutChange(minutes) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    TextButton(onClick = onForgotPassword) { Text("Forgot App Password? Reset with device screen lock") }
+                }
             }
-            TextButton(onClick = onForgotPassword) { Text("Forgot App Password? Reset with device screen lock") }
         }
     }
 
@@ -500,7 +609,7 @@ fun AppLockSettingsPage(
     }
 
     if (pinDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pinDialog = false },
             title = { Text(if (pinSet) "Change App PIN" else "Set App PIN") },
             text = {
@@ -568,7 +677,7 @@ fun AppLockSettingsPage(
     }
 
     if (patternDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {
                 patternFirst?.fill(-1)
                 patternDialog = false
@@ -648,7 +757,7 @@ private fun AppLockPasswordEditorDialog(
     var localError by remember(mode) { mutableStateOf<String?>(null) }
     val isChange = mode == "CHANGE"
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isChange) "Change App Password" else "Set App Password") },
         text = {
@@ -701,29 +810,84 @@ private fun AppLockPasswordEditorDialog(
 }
 
 @Composable
-private fun LockMethodCard(
+private fun AppLockMethodCard(
+    icon: ImageVector,
     title: String,
     subtitle: String,
+    status: String,
     isSet: Boolean,
     enabled: Boolean,
+    dark: Boolean,
+    borderColor: Color,
+    labelColor: Color,
+    secondaryColor: Color,
+    iconBackground: Color,
+    iconTint: Color,
     onClick: () -> Unit,
     onRemove: (() -> Unit)? = null
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            .clickable(enabled = enabled, onClick = onClick)
-    ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (isSet) Text("Set", color = Color(0xFF2C8A4B), fontWeight = FontWeight.SemiBold)
-                else if (enabled) Text("Not set", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else Text("Set Password first", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(ThemeManager.palette(dark).card)
+                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingsIconTile(
+                icon,
+                iconBackground,
+                iconTint,
+                size = 42.dp,
+                iconSize = 23.dp,
+                cornerRadius = 12.dp
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    title,
+                    color = labelColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    softWrap = true
+                )
+                Text(
+                    subtitle,
+                    color = secondaryColor,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    softWrap = true
+                )
             }
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (isSet && onRemove != null) {
-                TextButton(onClick = onRemove) { Text("Remove") }
-            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                status,
+                Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(
+                        if (isSet) ThemeManager.palette(dark).selectedBackground
+                        else ThemeManager.palette(dark).surfaceVariant
+                    )
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                color = if (isSet) iconTint else secondaryColor,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = "Configure $title",
+                tint = secondaryColor,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        if (isSet && onRemove != null) {
+            TextButton(
+                onClick = onRemove,
+                modifier = Modifier.align(Alignment.End)
+            ) { Text("Remove") }
         }
     }
 }
@@ -739,6 +903,7 @@ private fun PatternInput(
     val hitRadius = with(density) { 34.dp.toPx() }
     val dotRadius = with(density) { 8.dp.toPx() }
     val primary = MaterialTheme.colorScheme.primary
+    val selectedDot = MaterialTheme.colorScheme.onPrimary
     val unselected = MaterialTheme.colorScheme.outline
     Canvas(
         Modifier.size(240.dp).pointerInput(enabled) {
@@ -784,7 +949,7 @@ private fun PatternInput(
                 radius = if (selected) dotRadius * 1.35f else dotRadius,
                 center = center
             )
-            if (selected) drawCircle(Color.White, radius = dotRadius * 0.4f, center = center)
+            if (selected) drawCircle(selectedDot, radius = dotRadius * 0.4f, center = center)
         }
     }
 }

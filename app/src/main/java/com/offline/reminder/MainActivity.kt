@@ -33,6 +33,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -44,6 +45,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -59,11 +61,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -82,6 +86,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -151,7 +156,7 @@ object AppPreferencesState {
     const val RINGING_REMINDER_IDS_KEY = "ringing_reminder_ids"
     private const val RINGING_UNTIL_PREFIX = "ringing_until_"
     private val ringingLock = Any()
-    val darkMode = mutableStateOf(false)
+    val darkMode = ThemeManager.isDark
     val use24Hour = mutableStateOf(false)
     val openDetailsId = mutableLongStateOf(-1L)
     val openHomeFromNotification = mutableStateOf(false)
@@ -223,7 +228,10 @@ class MainActivity : FragmentActivity() {
         ) {
             prefs.edit().putString("restore_onboarding_decision", "EXISTING_INSTALLATION").apply()
         }
-        AppPreferencesState.darkMode.value = prefs.getBoolean("dark", false)
+        val systemDark = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        ThemeManager.initialize(this, systemDark)
         AppPreferencesState.use24Hour.value = prefs.getBoolean("24h", false)
         AppPreferencesState.datePattern.value = prefs.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
         AppPreferencesState.startOfWeek.intValue = prefs.getInt("start_of_week", DayOfWeek.SUNDAY.value)
@@ -343,65 +351,12 @@ private data class ReminderOpenRequest(val reminder: ReminderEntity, val occurre
 
 @Composable
 fun OfflineReminderTheme(content: @Composable () -> Unit) {
-    val darkPreference = AppPreferencesState.darkMode.value
-    val colorScheme = if (darkPreference) darkColorScheme(
-        primary = Color(0xFF91C9C2),
-        onPrimary = Color(0xFF163C38),
-        primaryContainer = Color(0xFF315D58),
-        onPrimaryContainer = Color(0xFFD4ECE8),
-        secondary = Color(0xFF9DCE9F),
-        secondaryContainer = Color(0xFF35523A),
-        tertiary = Color(0xFF91C5D8),
-        tertiaryContainer = Color(0xFF304F5A),
-        surface = Color(0xFF171C1B),
-        surfaceVariant = Color(0xFF2C3533),
-        onSurface = Color(0xFFE7ECEA),
-        onSurfaceVariant = Color(0xFFB3BDBA),
-        outline = Color(0xFF87938F),
-        outlineVariant = Color(0xFF434C49)
-    ) else lightColorScheme(
-        primary = Color(0xFF68AFA7),
-        onPrimary = Color(0xFFFFFFFF),
-        primaryContainer = Color(0xFFD8EEEB),
-        onPrimaryContainer = Color(0xFF285E59),
-        secondary = Color(0xFF69A96F),
-        secondaryContainer = Color(0xFFE2F1DF),
-        tertiary = Color(0xFF5C9CB9),
-        tertiaryContainer = Color(0xFFDCEEF5),
-        surface = Color(0xFFF0F1F1),
-        surfaceVariant = Color(0xFFE2E9E7),
-        onSurface = Color(0xFF454B49),
-        onSurfaceVariant = Color(0xFF747C79),
-        outline = Color(0xFF969F9C),
-        outlineVariant = Color(0xFFD5DCDA)
-    )
-    val defaultTypography = Typography()
-    val typography = defaultTypography.copy(
-        headlineLarge = defaultTypography.headlineLarge.copy(fontFamily = FontFamily.Serif),
-        headlineMedium = defaultTypography.headlineMedium.copy(fontFamily = FontFamily.Serif),
-        headlineSmall = defaultTypography.headlineSmall.copy(fontFamily = FontFamily.Serif),
-        titleLarge = defaultTypography.titleLarge.copy(fontFamily = FontFamily.Serif)
-    )
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = typography,
-        shapes = Shapes(
-            extraSmall = RoundedCornerShape(8.dp),
-            small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(16.dp),
-            large = RoundedCornerShape(24.dp)
-        ),
-        content = content
-    )
+    MyTickTheme(content)
 }
 
 @Composable
 internal fun appElevatedSurfaceColor(): Color =
-    if (AppPreferencesState.darkMode.value) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    }
+    ThemeManager.palette().elevatedSurface
 
 @Composable
 private fun AppLockGate(content: @Composable () -> Unit) {
@@ -451,7 +406,7 @@ private fun AppLockGate(content: @Composable () -> Unit) {
             onForgotPassword = ::resetWithDeviceCredential
         )
         error?.let { message ->
-            AlertDialog(
+            AppAlertDialog(
                 onDismissRequest = { error = null },
                 title = { Text("App Lock") },
                 text = { Text(message) },
@@ -504,7 +459,10 @@ fun AppContent(vm: ReminderViewModel? = null) {
             onRestoreComplete = {
                 settingsPreferences.edit().putString("restore_onboarding_decision", "RESTORE_SELECTED").apply()
                 showRestoreIntroduction = false
-                AppPreferencesState.darkMode.value = settingsPreferences.getBoolean("dark", false)
+                val systemDark = context.resources.configuration.uiMode and
+                    android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+                ThemeManager.initialize(context, systemDark)
                 AppPreferencesState.use24Hour.value = settingsPreferences.getBoolean("24h", false)
                 AppPreferencesState.datePattern.value =
                     settingsPreferences.getString("date_pattern", "MMM d, yyyy") ?: "MMM d, yyyy"
@@ -571,8 +529,11 @@ fun AppContent(vm: ReminderViewModel? = null) {
 
     fun toggleDarkMode() {
         val dark = !AppPreferencesState.darkMode.value
-        settingsPreferences.edit().putBoolean("dark", dark).apply()
-        AppPreferencesState.darkMode.value = dark
+        ThemeManager.setAppearance(
+            context,
+            if (dark) AppearanceMode.DARK else AppearanceMode.LIGHT,
+            systemDark = false
+        )
     }
 
     BackHandler(enabled = destination != "Home" || showEditor || detailsTarget != null || settingsCategory != null || homeSearchOpen) {
@@ -585,9 +546,11 @@ fun AppContent(vm: ReminderViewModel? = null) {
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            when (destination) {
+            if (destination == "Settings") {
+                Unit
+            } else when (destination) {
                 "AddReminder" -> Unit
                 "Home" -> HomeTopBar(
                     onSettings = { navigateTo("Settings") },
@@ -631,7 +594,17 @@ fun AppContent(vm: ReminderViewModel? = null) {
             }
         },
         bottomBar = {
-            if (destination != "AddReminder") {
+            if (destination != "AddReminder" &&
+                !(destination == "Settings" &&
+                    (settingsCategory == "General settings" ||
+                        settingsCategory == "Snooze settings" ||
+                        settingsCategory == "Alarm & sound" ||
+                        settingsCategory == "Notification settings" ||
+                        settingsCategory == "Data & storage" ||
+                        settingsCategory == "Security & Privacy" ||
+                        settingsCategory == "Appearance / Theme" ||
+                        settingsCategory == "About"))
+            ) {
                 Column {
                     if (destination == "Home" && homeSearchOpen) {
                         HomeSearchBar(
@@ -687,7 +660,20 @@ fun AppContent(vm: ReminderViewModel? = null) {
                         onEdit = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) }
                     )
                     "Calendar" -> CalendarScreen(reminderList, onEdit = { reminder, occurrence -> detailsTarget = ReminderOpenRequest(reminder, occurrence) }, onAdd = { date -> editReminder = null; editorDate = date; showEditor = true; navigateTo("AddReminder") })
-                    "Settings" -> SettingsScreen(context, settingsCategory, onSelectCategory = { settingsCategory = it })
+                    "Settings" -> SettingsScreen(
+                        context = context,
+                        selectedCategory = settingsCategory,
+                        onSelectCategory = { settingsCategory = it },
+                        onBack = {
+                            settingsCategory = null
+                            if (destinationHistory.isNotEmpty()) {
+                                destination = destinationHistory.removeAt(destinationHistory.lastIndex)
+                            } else {
+                                destination = "Home"
+                            }
+                        },
+                        onToggleTheme = ::toggleDarkMode
+                    )
                     "AddReminder" -> AddEditReminderDialog(reminder = editReminder, initialDate = editorDate, existingReminders = reminderList, onDismiss = { closeEditor() }, onSave = { saved ->
                         if (editReminder == null) viewModel.save(saved, context) else viewModel.update(saved, context)
                         closeEditor()
@@ -728,7 +714,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
 
 @Composable
 private fun HomeTopBar(onSettings: () -> Unit, onToggleTheme: () -> Unit) {
-    val accent = Color(0xFF68AFA7)
+    val accent = ThemeManager.palette().primary
     Surface(color = appElevatedSurfaceColor()) {
         Box(
             Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
@@ -769,7 +755,7 @@ private fun AppBottomBar(
     onAdd: () -> Unit
 ) {
     var filterMenuExpanded by remember { mutableStateOf(false) }
-    val accent = Color(0xFF68AFA7)
+    val accent = ThemeManager.palette().navigationSelected
     Surface(color = appElevatedSurfaceColor(), shadowElevation = 4.dp) {
         Row(
             Modifier.fillMaxWidth().height(76.dp).navigationBarsPadding().padding(horizontal = 12.dp),
@@ -889,11 +875,7 @@ fun HomeScreen(
     val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
     val selectedWeekStart = DayOfWeek.of(AppPreferencesState.startOfWeek.intValue)
     val weekEnd = homeWeekEndDate(today, selectedWeekStart)
-    val background = if (AppPreferencesState.darkMode.value) {
-        MaterialTheme.colorScheme.surface
-    } else {
-        Color(0xFFF0F0F0)
-    }
+    val background = ThemeManager.palette().background
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         if (filteredReminders.isEmpty()) {
             item(key = "home-empty") {
@@ -1035,12 +1017,12 @@ private fun HomeReminderSection(
             style = MaterialTheme.typography.titleMedium,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
-            color = if (isOverdue) Color(0xFFB96868) else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (isOverdue) ThemeManager.palette().error else MaterialTheme.colorScheme.onSurfaceVariant
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = if (AppPreferencesState.darkMode.value) MaterialTheme.colorScheme.surfaceVariant else Color.White
+            color = ThemeManager.palette().card
         ) {
             if (reminders.isEmpty()) {
                 EmptyState(emptyMessage ?: "No reminders")
@@ -1345,14 +1327,13 @@ private fun ReminderStatusBadge(status: ReminderVisualStatus, palette: ReminderS
 
 @Composable
 private fun reminderCardBackground(completed: Boolean, startsSoon: Boolean): Color = when {
-    completed -> MaterialTheme.colorScheme.surfaceVariant
+    completed -> ThemeManager.palette().surfaceVariant
     startsSoon -> lerp(
-        if (AppPreferencesState.darkMode.value) MaterialTheme.colorScheme.surfaceContainerLow else Color.White,
+        ThemeManager.palette().card,
         MaterialTheme.colorScheme.primaryContainer,
         if (AppPreferencesState.darkMode.value) 0.3f else 0.48f
     )
-    AppPreferencesState.darkMode.value -> MaterialTheme.colorScheme.surfaceContainerLow
-    else -> Color.White
+    else -> ThemeManager.palette().card
 }
 
 @Composable
@@ -1434,7 +1415,7 @@ private fun ReminderCardContent(
             countdownLabel?.let {
                 Text(
                     it,
-                    color = Color(0xFF68AFA7),
+                    color = ThemeManager.palette().primary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium
                 )
@@ -1528,7 +1509,7 @@ fun ReminderDetailsDialog(reminder: ReminderEntity, occurrenceMillis: Long, onDi
         "SILENT_REMINDER" -> "Silent reminder"
         else -> "Notification"
     }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.fillMaxWidth(0.98f).widthIn(max = 600.dp),
         title = {
@@ -1629,8 +1610,7 @@ fun ReminderDetailsDialog(reminder: ReminderEntity, occurrenceMillis: Long, onDi
                 }
             }
         },
-        shape = RoundedCornerShape(24.dp),
-        containerColor = appElevatedSurfaceColor()
+        shape = RoundedCornerShape(24.dp)
     )
 }
 
@@ -1708,7 +1688,7 @@ private fun ReminderDeleteDialog(
     val recurring = reminder.recurrenceType != "NONE"
     val canDeleteOccurrence = recurring && !reminder.completed &&
         occurrenceMillis >= reminder.scheduledAt
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (recurring) "Delete recurring reminder?" else "Delete reminder?") },
         text = {
@@ -1853,12 +1833,9 @@ private fun MintDatePickerDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        AppPopupSurface(
             modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).padding(12.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = appElevatedSurfaceColor(),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            shadowElevation = 10.dp
+            shape = RoundedCornerShape(24.dp)
         ) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState())
@@ -2106,9 +2083,220 @@ fun CalendarScreen(reminders: List<ReminderEntity>, onEdit: (ReminderEntity, Lon
 }
 
 @Composable
-fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory: (String?) -> Unit) {
+private fun AppearanceSettingsScreen(
+    dark: Boolean,
+    selectedThemeId: String,
+    appearanceMode: AppearanceMode,
+    onThemeSelected: (String) -> Unit,
+    onAppearanceSelected: (AppearanceMode) -> Unit,
+    onBack: () -> Unit
+) {
+    val palette = settingsPalette(dark)
+    val modes = listOf(
+        AppearanceMode.SYSTEM to ("System default" to "Follow your device appearance."),
+        AppearanceMode.LIGHT to ("Light" to "Use Emerald & Mint Light."),
+        AppearanceMode.DARK to ("Dark" to "Use Emerald & Mint Dark.")
+    )
+    Box(
+        Modifier.fillMaxSize().background(palette.background).padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "Appearance / Theme",
+            subtitle = "Choose how MyTick looks",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.Palette
+        )
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxWidth().padding(top = 76.dp)
+        ) {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "Appearance mode",
+                    color = palette.label,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                modes.forEach { (mode, content) ->
+                    val selected = appearanceMode == mode
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) ThemeManager.palette(dark).selectedBackground else palette.card)
+                            .border(
+                                1.dp,
+                                if (selected) ThemeManager.palette(dark).selectedBorder else palette.outline,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onAppearanceSelected(mode) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(content.first, color = palette.label, fontWeight = FontWeight.SemiBold)
+                            Text(content.second, color = palette.secondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        RadioButton(
+                            selected = selected,
+                            onClick = { onAppearanceSelected(mode) },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = palette.primary,
+                                unselectedColor = palette.secondary
+                            )
+                        )
+                    }
+                }
+
+                Text(
+                    "Theme",
+                    color = palette.label,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                ThemeRegistry.themes.forEach { theme ->
+                    val selected = selectedThemeId == theme.id
+                    val preview = theme.palette(dark)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(preview.surface)
+                            .border(
+                                1.dp,
+                                if (selected) preview.primary else preview.divider,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable { onThemeSelected(theme.id) }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            theme.previewColors.forEach { swatch ->
+                                Box(
+                                    Modifier.size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(1.dp, preview.border, CircleShape)
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(theme.displayName, color = preview.textPrimary, fontWeight = FontWeight.Bold)
+                            Text(theme.description, color = preview.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        RadioButton(
+                            selected = selected,
+                            onClick = { onThemeSelected(theme.id) },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = preview.primary,
+                                unselectedColor = preview.textSecondary
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsMenuScreen(
+    dark: Boolean,
+    onBack: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onSelectCategory: (String?) -> Unit
+) {
+    val palette = settingsPalette(dark)
+    val categories = listOf(
+        "General settings" to Icons.Default.Tune,
+        "Snooze settings" to Icons.Default.Alarm,
+        "Alarm & sound" to Icons.Default.VolumeUp,
+        "Notification settings" to Icons.Default.Notifications,
+        "Data & storage" to Icons.Default.CloudOff,
+        "Security & Privacy" to Icons.Default.Lock,
+        "Appearance / Theme" to Icons.Default.Palette,
+        "About" to Icons.Default.Info
+    )
+    Box(
+        Modifier.fillMaxSize()
+            .background(palette.background)
+            .padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "Settings",
+            subtitle = "Personalize your reminder experience",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = if (dark) Icons.Default.LightMode else Icons.Default.DarkMode,
+            onTrailingIconClick = onToggleTheme
+        )
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxWidth().padding(top = 76.dp)
+        ) {
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                contentPadding = PaddingValues(top = 24.dp, bottom = 16.dp)
+            ) {
+                items(categories.size) { index ->
+                    val (title, icon) = categories[index]
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 68.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectCategory(title) }
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsIconTile(
+                                icon = icon,
+                                background = palette.iconBackground,
+                                tint = palette.primary
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                title,
+                                color = palette.label,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.SansSerif,
+                                maxLines = 2,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                Icons.Default.ChevronRight,
+                                contentDescription = "Open $title",
+                                tint = palette.secondary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        HorizontalDivider(color = palette.divider, thickness = 1.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    context: Context,
+    selectedCategory: String?,
+    onSelectCategory: (String?) -> Unit,
+    onBack: () -> Unit,
+    onToggleTheme: () -> Unit
+) {
     val prefs = remember { context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE) }
-    var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
+    val dark = AppPreferencesState.darkMode.value
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     var twentyFour by remember { mutableStateOf(prefs.getBoolean("24h", false)) }
     var vibration by remember { mutableStateOf(prefs.getBoolean("vibration", true)) }
     var defaultSound by remember { mutableStateOf(prefs.getBoolean("default_sound", true)) }
@@ -2126,7 +2314,6 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     var cleanupValue by remember { mutableStateOf(prefs.getInt("cleanup_value", 30).toString()) }
     var cleanupUnit by remember { mutableStateOf(prefs.getString("cleanup_unit", "DAYS") ?: "DAYS") }
     var defaultRingtoneUri by remember { mutableStateOf(prefs.getString("default_ringtone_uri", null)) }
-    var snoozeUnitMenu by remember { mutableStateOf(false) }
     var testRingtone by remember { mutableStateOf<android.media.Ringtone?>(null) }
     var showPrivacy by remember { mutableStateOf(false) }
     var showTerms by remember { mutableStateOf(false) }
@@ -2141,6 +2328,16 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     var securityMessage by remember { mutableStateOf<String?>(null) }
     var shortcutMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    var permissionRefresh by remember { mutableIntStateOf(0) }
+
+    val lifecycleOwner = context as? androidx.lifecycle.LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permissionRefresh++
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
 
     DisposableEffect(Unit) { onDispose { testRingtone?.stop() } }
 
@@ -2275,6 +2472,7 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     if (showAppLockSettingsPage) {
         BackHandler(onBack = ::closeAppLockSettings)
         AppLockSettingsPage(
+            dark = dark,
             timeoutMinutes = appLockTimeout,
             onTimeoutChange = { minutes ->
                 try {
@@ -2289,299 +2487,263 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
             onSetupCancelled = ::closeAppLockSettings,
             onMessage = { securityMessage = it }
         )
-    } else {
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (selectedCategory == null) {
-            val categories = listOf(
-                "General settings" to Icons.Default.Tune,
-                "Snooze settings" to Icons.Default.Alarm,
-                "Alarm & sound" to Icons.Default.VolumeUp,
-                "Notification settings" to Icons.Default.Notifications,
-                "Data & storage" to Icons.Default.CloudOff,
-                "Security & Privacy" to Icons.Default.Lock,
-                "About" to Icons.Default.Info
-            )
-            items(categories.size) { index ->
-                val (title, icon) = categories[index]
-                ElevatedCard(
-                    onClick = { onSelectCategory(title) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = appElevatedSurfaceColor()
-                    ),
-                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            title,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                        Icon(Icons.Default.ChevronRight, null)
+    } else if (selectedCategory == "Appearance / Theme") {
+        AppearanceSettingsScreen(
+            dark = dark,
+            selectedThemeId = ThemeManager.themeId,
+            appearanceMode = ThemeManager.appearanceMode,
+            onThemeSelected = { ThemeManager.setTheme(context, it) },
+            onAppearanceSelected = {
+                ThemeManager.setAppearance(
+                    context,
+                    it,
+                    systemDark
+                )
+            },
+            onBack = { onSelectCategory(null) }
+        )
+    } else if (selectedCategory == "General settings") {
+        GeneralSettingsScreen(
+            dark = dark,
+            onDarkChange = {
+                ThemeManager.setAppearance(
+                    context,
+                    if (it) AppearanceMode.DARK else AppearanceMode.LIGHT,
+                    systemDark = false
+                )
+            },
+            twentyFour = twentyFour,
+            onTwentyFourChange = {
+                twentyFour = it
+                prefs.edit().putBoolean("24h", it).apply()
+                AppPreferencesState.use24Hour.value = it
+            },
+            datePattern = datePattern,
+            onDatePatternChange = {
+                datePattern = it
+                AppPreferencesState.datePattern.value = it
+                prefs.edit().putString("date_pattern", it).apply()
+            },
+            weekStart = weekStart,
+            onWeekStartChange = {
+                weekStart = it
+                AppPreferencesState.startOfWeek.intValue = it
+                prefs.edit().putInt("start_of_week", it).apply()
+            },
+            defaultAlarmType = defaultAlarmType,
+            onDefaultAlarmTypeChange = {
+                defaultAlarmType = it
+                prefs.edit().putString("default_alarm_type", it).apply()
+            },
+            onBack = { onSelectCategory(null) },
+            onAddShortcut = { shortcutMessage = requestAddReminderShortcut(context) },
+            shortcutMessage = shortcutMessage
+        )
+    } else if (selectedCategory == "Snooze settings") {
+        SnoozeSettingsScreen(
+            dark = dark,
+            value = snoozeValue,
+            restoreValue = prefs.getInt("snooze", 10).let { minutes ->
+                when (snoozeUnit) {
+                    "HOURS" -> minutes / 60
+                    "DAYS" -> minutes / 1440
+                    else -> minutes
+                }.coerceAtLeast(1).toString()
+            },
+            unit = snoozeUnit,
+            maximumSnoozes = snoozeLimit,
+            onValueChange = { value ->
+                val entered = value.filter(Char::isDigit).take(3)
+                if (entered.isEmpty()) {
+                    snoozeValue = ""
+                } else {
+                    val numeric = entered.toIntOrNull()
+                    if (numeric != null && numeric in 1..365) {
+                        snoozeValue = entered
+                        saveDefaultSnooze(entered, snoozeUnit)
                     }
                 }
-            }
-            return@LazyColumn
+            },
+            onUnitChange = { unit ->
+                snoozeUnit = unit
+                val validValue = snoozeValue.toIntOrNull()?.takeIf { it in 1..365 }?.toString() ?: "10"
+                snoozeValue = validValue
+                saveDefaultSnooze(validValue, unit)
+            },
+            onMaximumSnoozesChange = { limit ->
+                snoozeLimit = limit
+                prefs.edit().putInt("snooze_limit", limit).apply()
+            },
+            onBack = { onSelectCategory(null) }
+        )
+    } else if (selectedCategory == "Alarm & sound") {
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        val exactAlarmAvailable = remember(permissionRefresh) {
+            Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()
+        }
+        val fullScreenAvailable = remember(permissionRefresh) {
+            Build.VERSION.SDK_INT < 34 ||
+                context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
         }
 
-        if (selectedCategory == "General settings") item { SettingsCard(null) {
-            SettingsToggle("Dark theme", dark) { dark = it; prefs.edit().putBoolean("dark", it).apply(); AppPreferencesState.darkMode.value = it }
-            SettingsToggle("24-hour time", twentyFour) { twentyFour = it; prefs.edit().putBoolean("24h", it).apply(); AppPreferencesState.use24Hour.value = it }
-            Text(
-                "Date format",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("MMM d, yyyy", "dd/MM/yyyy", "yyyy-MM-dd").forEach { pattern ->
-                    FilterChip(selected = datePattern == pattern, onClick = { datePattern = pattern; AppPreferencesState.datePattern.value = pattern; prefs.edit().putString("date_pattern", pattern).apply() }, label = { Text(when (pattern) { "dd/MM/yyyy" -> "D/M/Y"; "yyyy-MM-dd" -> "Y-M-D"; else -> "M D, Y" }) }, modifier = Modifier.weight(1f))
+        AlarmSoundSettingsScreen(
+            dark = dark,
+            ringingDuration = alarmRingMinutes,
+            defaultSound = defaultSound,
+            defaultVibration = vibration,
+            ringtoneName = ringtoneName,
+            alarmVolume = alarmVolume,
+            exactAlarmAvailable = exactAlarmAvailable,
+            fullScreenAvailable = fullScreenAvailable,
+            volumeAdjustable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
+            onRingingDurationChange = {
+                alarmRingMinutes = it
+                prefs.edit().putInt("alarm_ring_minutes", it).apply()
+            },
+            onDefaultSoundChange = {
+                defaultSound = it
+                prefs.edit().putBoolean("default_sound", it).apply()
+            },
+            onDefaultVibrationChange = {
+                vibration = it
+                prefs.edit().putBoolean("vibration", it).apply()
+            },
+            onPickRingtone = {
+                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                    defaultRingtoneUri?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it)) }
                 }
-            }
-            Text(
-                "Start of week",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(DayOfWeek.MONDAY, DayOfWeek.SUNDAY).forEach { day ->
-                    FilterChip(selected = weekStart == day.value, onClick = { weekStart = day.value; AppPreferencesState.startOfWeek.intValue = day.value; prefs.edit().putInt("start_of_week", day.value).apply() }, label = { Text(day.name.lowercase().replaceFirstChar { it.uppercase() }) })
-                }
-            }
-            Text(
-                "Default reminder type",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("NOTIFICATION" to "Notification", "LOUD_ALARM" to "Alarm").forEach { (type, label) ->
-                    FilterChip(selected = defaultAlarmType == type, onClick = { defaultAlarmType = type; prefs.edit().putString("default_alarm_type", type).apply() }, label = { Text(label) }, modifier = Modifier.weight(1f))
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            SettingsLabelWithInfo(
-                "Home screen shortcut",
-                "Add a + Reminder icon to your home screen for quick access."
-            )
-            Button(
-                onClick = { shortcutMessage = requestAddReminderShortcut(context) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Add + Reminder to Home screen")
-            }
-            shortcutMessage?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } }
-        if (selectedCategory == "Snooze settings") item { SettingsCard(null) {
-            SettingsLabelWithInfo(
-                "Snooze duration",
-                "Use this when a reminder is snoozed without a custom duration."
-            )
-            Spacer(Modifier.height(10.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(snoozeValue, { val value = it.filter(Char::isDigit).take(3); snoozeValue = value; saveDefaultSnooze(value, snoozeUnit) }, Modifier.weight(1f), label = { Text("Value") }, singleLine = true)
-                Box {
-                    OutlinedButton(onClick = { snoozeUnitMenu = true }) { Text(snoozeUnit.lowercase().replaceFirstChar { it.uppercase() }); Icon(Icons.Default.ArrowDropDown, null) }
-                    ThemedDropdownMenu(
-                        expanded = snoozeUnitMenu,
-                        onDismissRequest = { snoozeUnitMenu = false },
-                        modifier = Modifier.widthIn(min = 112.dp).heightIn(max = 240.dp)
-                    ) {
-                        val units = listOf("MINUTES", "HOURS", "DAYS")
-                        units.forEachIndexed { index, unit ->
-                            val icon = when (unit) {
-                                "MINUTES" -> Icons.Default.AccessTime
-                                "HOURS" -> Icons.Default.Schedule
-                                else -> Icons.Default.CalendarToday
-                            }
-                            StyledDropdownMenuItem(
-                                label = unit.lowercase().replaceFirstChar { it.uppercase() },
-                                selected = snoozeUnit == unit,
-                                onClick = {
-                                    snoozeUnit = unit
-                                    snoozeUnitMenu = false
-                                    saveDefaultSnooze(snoozeValue, unit)
-                                },
-                                icon = icon
-                            )
-                            if (index < units.lastIndex) StyledDropdownDivider()
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Maximum snoozes per reminder occurrence",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(1 to "1", 2 to "2", 3 to "3", 5 to "5", 10 to "10").forEach { (limit, label) -> FilterChip(selected = snoozeLimit == limit, onClick = { snoozeLimit = limit; prefs.edit().putInt("snooze_limit", limit).apply() }, label = { Text(label) }) } }
-        } }
-        if (selectedCategory == "Alarm & sound") item { SettingsCard(null) {
-            Text(
-                "Ringing duration",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(1, 2, 5, 10, 30).forEach { minutes -> FilterChip(selected = alarmRingMinutes == minutes, onClick = { alarmRingMinutes = minutes; prefs.edit().putInt("alarm_ring_minutes", minutes).apply() }, label = { Text("${minutes}m") }, modifier = Modifier.weight(1f)) }
-            }
-            SettingsToggle(
-                "Default sound",
-                defaultSound,
-                infoDescription = "Used by all reminders unless a specific reminder overrides it."
-            ) { defaultSound = it; prefs.edit().putBoolean("default_sound", it).apply() }
-            SettingsToggle(
-                "Default vibration",
-                vibration,
-                infoDescription = "Used by all reminders unless a specific reminder overrides it."
-            ) { vibration = it; prefs.edit().putBoolean("vibration", it).apply() }
-            Spacer(Modifier.height(10.dp)); OutlinedButton(onClick = {
-                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply { putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM); putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true); putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true); defaultRingtoneUri?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it)) } }
                 ringtonePicker.launch(intent)
-            }, Modifier.fillMaxWidth()) { Text("$ringtoneName") }
-            if (defaultRingtoneUri != null) TextButton(onClick = { defaultRingtoneUri = null; prefs.edit().remove("default_ringtone_uri").apply() }) { Text("Use system default") }
-            SettingsLabelWithInfo(
-                "Alarm volume: $alarmVolume%",
-                "Per-ringtone volume requires Android 9 or later; older devices use their system alarm volume."
-            )
-            Slider(value = alarmVolume.toFloat(), onValueChange = { alarmVolume = it.roundToInt().coerceIn(0, 100) }, onValueChangeFinished = { prefs.edit().putInt("alarm_volume", alarmVolume).apply() }, valueRange = 0f..100f, enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-            OutlinedButton(onClick = {
+            },
+            onAlarmVolumeChange = { alarmVolume = it.roundToInt().coerceIn(0, 100) },
+            onAlarmVolumeChangeFinished = { prefs.edit().putInt("alarm_volume", alarmVolume).apply() },
+            onTestRingtone = {
                 testRingtone?.stop()
                 val uri = defaultRingtoneUri?.let(Uri::parse) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 val test = RingtoneManager.getRingtone(context, uri)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) test?.volume = alarmVolume / 100f
                 testRingtone = test
                 test?.play()
-                scope.launch { kotlinx.coroutines.delay(4000); if (testRingtone === test) { test?.stop(); testRingtone = null } }
-            }, enabled = alarmVolume > 0) { Icon(Icons.Default.PlayArrow, "Test ringtone"); Text("Test ringtone") }
-            Spacer(Modifier.height(12.dp))
-            val alarmManager = context.getSystemService(AlarmManager::class.java)
-            val exact = Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()
-            SettingsLabelWithInfo(
-                "Alarm access",
-                if (exact) "Exact alarms are available."
-                else "Exact alarm access is disabled. Open system settings to enable it."
-            )
-            if (!exact) TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }) }) { Text("Open exact alarm settings") }
-            if (Build.VERSION.SDK_INT >= 34) {
-                val manager = context.getSystemService(NotificationManager::class.java)
-                val fullScreenAllowed = manager.canUseFullScreenIntent()
-                Spacer(Modifier.height(8.dp))
-                SettingsLabelWithInfo(
-                    "Full-screen alarm access",
-                    if (fullScreenAllowed) "Full-screen alarm access is available. Loud alarms can open the alarm controls over the lock screen."
-                    else "Android will show a notification instead of opening the alarm controls. Tap the notification to snooze or stop."
-                )
-                if (!fullScreenAllowed) TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).setData(Uri.parse("package:${context.packageName}")).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }) }) { Text("Open full-screen alarm settings") }
-            }
-        } }
-        if (selectedCategory == "Notification settings") item { SettingsCard(null) {
-            SettingsToggle(
-                "Notifications",
-                notificationsEnabled,
-                infoDescription = "Notification delivery also follows Android notification permission and channel settings."
-            ) { notificationsEnabled = it; prefs.edit().putBoolean("notifications_enabled", it).apply() }
-            SettingsToggle("Sound", notificationSound) { notificationSound = it; prefs.edit().putBoolean("notification_sound", it).apply() }
-            SettingsToggle("Vibration", notificationVibration) { notificationVibration = it; prefs.edit().putBoolean("notification_vibration", it).apply() }
-            Text(
-                "When notification is tapped",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = openAlarmFromNotification, onClick = { openAlarmFromNotification = true; prefs.edit().putString("notification_behavior", "ALARM_SCREEN").apply() }, label = { Text("Alarm screen") })
-                FilterChip(selected = !openAlarmFromNotification, onClick = { openAlarmFromNotification = false; prefs.edit().putString("notification_behavior", "APP").apply() }, label = { Text("Home screen") })
-            }
-        } }
-        if (selectedCategory == "Data & storage") item {
-            BackupRestoreSettings(context) { securityMessage = it }
-        }
-        if (selectedCategory == "Data & storage") item { SettingsCard(null) {
-            SettingsLabelWithInfo(
-                "Auto-delete completed reminders",
-                "Completed reminders older than this period will be removed from device storage."
-            )
-            Spacer(Modifier.height(10.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(cleanupValue, { value -> cleanupValue = value.filter(Char::isDigit).take(3); prefs.edit().putInt("cleanup_value", cleanupValue.toIntOrNull()?.coerceIn(1, 365) ?: 30).apply(); CleanupWorker.schedule(context); CleanupWorker.runNow(context) }, Modifier.weight(1f), label = { Text("") }, singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("DAYS", "MONTHS", "YEARS").forEach { unit -> FilterChip(selected = cleanupUnit == unit, onClick = { cleanupUnit = unit; prefs.edit().putString("cleanup_unit", unit).apply(); CleanupWorker.schedule(context); CleanupWorker.runNow(context) }, label = { Text(unit.lowercase().replaceFirstChar { it.uppercase() }) }) } }
-            }
-        } }
-        if (selectedCategory == "About") item { SettingsCard(null) {
-            Text("MyTick", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"}", style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = { showPrivacy = true }) { Text("Privacy Policy") }
-            TextButton(onClick = { showTerms = true }) { Text("Terms & Conditions") }
-            TextButton(onClick = { showSupport = true }) { Text("Contact / Support") }
-        } }
-        if (selectedCategory == "Security & Privacy") {
-            item {
-                SettingsCard("App Lock") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "App Lock",
-                            modifier = Modifier.weight(1f).clickable(enabled = appLockEnabled) {
-                                openAppLockSettings()
-                            },
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                        SettingsInfoButton(
-                            "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap the App Lock label to manage methods.",
-                            title = "App Lock"
-                        )
-                        Switch(
-                            checked = appLockEnabled,
-                            onCheckedChange = { enabled ->
-                                if (enabled) {
-                                    appLockEnabled = true
-                                    if (AppLockManager.hasPassword(context)) {
-                                        showAppLockSettingsAuth = true
-                                    } else {
-                                        showAppLockSettingsPage = true
-                                    }
-                                } else {
-                                    appLockDialog = AppLockDialogMode.DISABLE
-                                }
-                            },
-                            modifier = Modifier.semantics { contentDescription = "App Lock" }
-                        )
+                scope.launch {
+                    kotlinx.coroutines.delay(4000)
+                    if (testRingtone === test) {
+                        test?.stop()
+                        testRingtone = null
                     }
                 }
-            }
-            item {
-                SettingsCard(
-                    "Privacy information",
-                    infoDescription = "Reminders and settings remain stored locally unless you explicitly use a cloud backup. Automatic Backup remains off by default. A future cloud backup must be encrypted on this device and recoverable through the configured passkey."
-                ) {}
-            }
-        }
-    }
+            },
+            onOpenExactAlarmSettings = {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                    )
+                }
+            },
+            onOpenFullScreenSettings = {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                            .setData(Uri.parse("package:${context.packageName}"))
+                            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                    )
+                }
+            },
+            onBack = { onSelectCategory(null) }
+        )
+    } else if (selectedCategory == "Notification settings") {
+        NotificationSettingsScreen(
+            dark = dark,
+            notificationsEnabled = notificationsEnabled,
+            soundEnabled = notificationSound,
+            vibrationEnabled = notificationVibration,
+            openAlarmScreen = openAlarmFromNotification,
+            onNotificationsEnabledChange = {
+                notificationsEnabled = it
+                prefs.edit().putBoolean("notifications_enabled", it).apply()
+            },
+            onSoundEnabledChange = {
+                notificationSound = it
+                prefs.edit().putBoolean("notification_sound", it).apply()
+            },
+            onVibrationEnabledChange = {
+                notificationVibration = it
+                prefs.edit().putBoolean("notification_vibration", it).apply()
+            },
+            onOpenAlarmScreenChange = { openAlarm ->
+                openAlarmFromNotification = openAlarm
+                prefs.edit().putString(
+                    "notification_behavior",
+                    if (openAlarm) "ALARM_SCREEN" else "APP"
+                ).apply()
+            },
+            onBack = { onSelectCategory(null) }
+        )
+    } else if (selectedCategory == "Security & Privacy") {
+        SecurityPrivacySettingsScreen(
+            dark = dark,
+            appLockEnabled = appLockEnabled,
+            onAppLockChange = { enabled ->
+                if (enabled) {
+                    appLockEnabled = true
+                    if (AppLockManager.hasPassword(context)) {
+                        showAppLockSettingsAuth = true
+                    } else {
+                        showAppLockSettingsPage = true
+                    }
+                } else {
+                    appLockDialog = AppLockDialogMode.DISABLE
+                }
+            },
+            onOpenAppLockSettings = ::openAppLockSettings,
+            onOpenPrivacyPolicy = { showPrivacy = true },
+            onBack = { onSelectCategory(null) }
+        )
+    } else if (selectedCategory == "About") {
+        val rawVersionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        val versionName = rawVersionName?.substringBefore('-') ?: "Unknown"
+        val isDebugBuild = context.applicationInfo.flags and
+            android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        AboutSettingsScreen(
+            dark = dark,
+            versionLabel = "Version $versionName${if (isDebugBuild) " (Debug)" else ""}",
+            onPrivacyPolicy = { showPrivacy = true },
+            onTerms = { showTerms = true },
+            onSupport = { showSupport = true },
+            onBack = { onSelectCategory(null) }
+        )
+    } else if (selectedCategory == "Data & storage") {
+        BackupRestoreSettings(
+            context = context,
+            dark = dark,
+            cleanupValue = cleanupValue,
+            cleanupUnit = cleanupUnit,
+            onCleanupValueChange = { value ->
+                cleanupValue = value
+                value.toIntOrNull()?.takeIf { it in 1..365 }?.let {
+                    prefs.edit().putInt("cleanup_value", it).apply()
+                    CleanupWorker.schedule(context)
+                    CleanupWorker.runNow(context)
+                }
+            },
+            onCleanupUnitChange = { unit ->
+                cleanupUnit = unit
+                prefs.edit().putString("cleanup_unit", unit).apply()
+                CleanupWorker.schedule(context)
+                CleanupWorker.runNow(context)
+            },
+            onMessage = { securityMessage = it },
+            onBack = { onSelectCategory(null) }
+        )
+    } else {
+        SettingsMenuScreen(
+            dark = dark,
+            onBack = onBack,
+            onToggleTheme = onToggleTheme,
+            onSelectCategory = onSelectCategory
+        )
     }
 
     if (showAppLockSettingsAuth) {
@@ -2606,7 +2768,7 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     }
 
     disableConfirmationPassword?.let { credential ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {
                 credential.fill('\u0000')
                 disableConfirmationPassword = null
@@ -2650,7 +2812,7 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     }
 
     securityMessage?.let { message ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { securityMessage = null },
             title = { Text("Security & Privacy") },
             text = { Text(message) },
@@ -2659,102 +2821,1213 @@ fun SettingsScreen(context: Context, selectedCategory: String?, onSelectCategory
     }
 
     if (showPrivacy) {
-        AlertDialog(onDismissRequest = { showPrivacy = false }, title = { Text("Privacy Policy") }, text = { Text("MyTick stores reminders and preferences locally on this device. It does not collect analytics, send reminder data to a server, or use advertising services. Android permission settings control notifications, alarms, and system audio.") }, confirmButton = { TextButton(onClick = { showPrivacy = false }) { Text("Close") } })
+        AppAlertDialog(onDismissRequest = { showPrivacy = false }, title = { Text("Privacy Policy") }, text = { Text("MyTick stores reminders and preferences locally on this device. It does not collect analytics, send reminder data to a server, or use advertising services. Android permission settings control notifications, alarms, and system audio.") }, confirmButton = { TextButton(onClick = { showPrivacy = false }) { Text("Close") } })
     }
     if (showTerms) {
-        AlertDialog(onDismissRequest = { showTerms = false }, title = { Text("Terms & Conditions") }, text = { Text("MyTick is provided for personal reminder management. The user is responsible for keeping important deadlines backed up and checking Android battery, notification, exact alarm, and full-screen permission settings. Device or operating-system restrictions can affect alarm delivery.") }, confirmButton = { TextButton(onClick = { showTerms = false }) { Text("Close") } })
+        AppAlertDialog(onDismissRequest = { showTerms = false }, title = { Text("Terms & Conditions") }, text = { Text("MyTick is provided for personal reminder management. The user is responsible for keeping important deadlines backed up and checking Android battery, notification, exact alarm, and full-screen permission settings. Device or operating-system restrictions can affect alarm delivery.") }, confirmButton = { TextButton(onClick = { showTerms = false }) { Text("Close") } })
     }
     if (showSupport) {
-        AlertDialog(onDismissRequest = { showSupport = false }, title = { Text("Contact / Support") }, text = { Text("For support, use the app-store listing or the release channel that provided this build. Include your app version, Android version, and a short description of the issue. MyTick does not collect personal or diagnostic data automatically.") }, confirmButton = { TextButton(onClick = { showSupport = false }) { Text("Close") } })
+        AppAlertDialog(onDismissRequest = { showSupport = false }, title = { Text("Contact / Support") }, text = { Text("For support, use the app-store listing or the release channel that provided this build. Include your app version, Android version, and a short description of the issue. MyTick does not collect personal or diagnostic data automatically.") }, confirmButton = { TextButton(onClick = { showSupport = false }) { Text("Close") } })
     }
 
 }
 
 @Composable
-fun SettingsCard(
-    title: String?,
-    infoDescription: String? = null,
-    content: @Composable ColumnScope.() -> Unit
+private fun SecurityPrivacySettingsScreen(
+    dark: Boolean,
+    appLockEnabled: Boolean,
+    onAppLockChange: (Boolean) -> Unit,
+    onOpenAppLockSettings: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onBack: () -> Unit
 ) {
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = appElevatedSurfaceColor(),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val dividerColor = palette.divider
+    val iconBackground = palette.iconBackground
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
     ) {
-        Column(Modifier.padding(16.dp)) {
-            if (title != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        title,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
+        SettingsScreenHeader(
+            title = "Security & Privacy",
+            subtitle = "Manage app security and protect your data",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.Shield,
+            showLockMark = true
+        )
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxWidth().padding(top = 76.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(68.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconTile(Icons.Default.Security, iconBackground, primaryGreen, cornerRadius = 14.dp)
+                    Spacer(Modifier.width(12.dp))
+                    SettingsInlineLabel(
+                        label = "App Lock",
+                        description = "Set an App Password, then optionally add a PIN, Pattern, or Android-managed biometric unlock. Tap App Lock to manage its methods.",
+                        dark = dark,
+                        color = labelColor,
+                        tint = primaryGreen,
+                        modifier = Modifier.weight(1f)
+                            .clickable(enabled = appLockEnabled, onClick = onOpenAppLockSettings),
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        infoIconSize = 24.dp
                     )
-                    infoDescription?.let {
-                        Spacer(Modifier.width(6.dp))
-                        SettingsInfoButton(it, title)
-                    }
+                    Spacer(Modifier.width(4.dp))
+                    Switch(
+                        checked = appLockEnabled,
+                        onCheckedChange = onAppLockChange,
+                        modifier = Modifier.semantics { contentDescription = "App Lock" },
+                        colors = settingsSwitchColors(
+                            primaryGreen,
+                            settingsPalette(dark).disabled
+                        )
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(
+                    Modifier.padding(start = 0.dp),
+                    color = dividerColor,
+                    thickness = 1.dp
+                )
+                Row(
+                    Modifier.fillMaxWidth().height(68.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenPrivacyPolicy),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconTile(Icons.Default.VisibilityOff, iconBackground, primaryGreen, cornerRadius = 14.dp)
+                    Spacer(Modifier.width(12.dp))
+                    SettingsInlineLabel(
+                        label = "Privacy information",
+                        description = "Reminders and settings are stored locally on this device. Backups are saved only when you choose to use the local backup feature; automatic backup is off unless you enable it.",
+                        dark = dark,
+                        color = labelColor,
+                        tint = primaryGreen,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        infoIconSize = 24.dp
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Default.ChevronRight,
+                        contentDescription = "Open privacy policy",
+                        tint = settingsPalette(dark).secondary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
-            content()
         }
     }
+
 }
 
 @Composable
-private fun SettingsLabelWithInfo(label: String, infoDescription: String) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+private fun AboutSettingsScreen(
+    dark: Boolean,
+    versionLabel: String,
+    onPrivacyPolicy: () -> Unit,
+    onTerms: () -> Unit,
+    onSupport: () -> Unit,
+    onBack: () -> Unit
+) {
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val secondaryColor = palette.secondary
+    val dividerColor = palette.divider
+    val iconBackground = palette.iconBackground
+
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
     ) {
-        Text(
-            label,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        SettingsScreenHeader(
+            title = "About",
+            subtitle = "App information, policies and support",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.Info
         )
-        SettingsInfoButton(infoDescription, label)
-    }
-}
-
-@Composable
-private fun SettingsInfoButton(infoDescription: String, title: String = "Information") {
-    var showInfo by remember { mutableStateOf(false) }
-    IconButton(onClick = { showInfo = true }, modifier = Modifier.size(36.dp)) {
-        Surface(
-            modifier = Modifier.size(28.dp),
-            shape = androidx.compose.foundation.shape.CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxWidth().padding(top = 76.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Default.Info,
-                    contentDescription = title,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.primary
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconTile(
+                        icon = Icons.Default.EventAvailable,
+                        background = iconBackground,
+                        tint = primaryGreen,
+                        size = 68.dp,
+                        iconSize = 42.dp,
+                        cornerRadius = 14.dp
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            "MyTick",
+                            color = labelColor,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.SansSerif
+                        )
+                        Text(
+                            versionLabel,
+                            Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(settingsPalette(dark).iconBackground)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = settingsPalette(dark).primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            "A simple and smart reminder app.",
+                            color = secondaryColor,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.SansSerif
+                        )
+                    }
+                }
+                HorizontalDivider(color = dividerColor, thickness = 1.dp)
+                AboutActionRow(
+                    icon = Icons.Default.VerifiedUser,
+                    title = "Privacy Policy",
+                    subtitle = "How we collect, use and protect your data.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    subtitleColor = secondaryColor,
+                    dark = dark,
+                    onClick = onPrivacyPolicy
+                )
+                HorizontalDivider(color = dividerColor, thickness = 1.dp)
+                AboutActionRow(
+                    icon = Icons.Default.Description,
+                    title = "Terms & Conditions",
+                    subtitle = "App usage terms and legal information.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    subtitleColor = secondaryColor,
+                    dark = dark,
+                    onClick = onTerms
+                )
+                HorizontalDivider(color = dividerColor, thickness = 1.dp)
+                AboutActionRow(
+                    icon = Icons.Default.HeadsetMic,
+                    title = "Contact / Support",
+                    subtitle = "Get help, report an issue or send feedback.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    subtitleColor = secondaryColor,
+                    dark = dark,
+                    onClick = onSupport
                 )
             }
         }
     }
-    if (showInfo) {
-        AlertDialog(
-            onDismissRequest = { showInfo = false },
-            containerColor = appElevatedSurfaceColor(),
-            title = { Text(title) },
-            text = { Text(infoDescription) },
-            confirmButton = {
-                TextButton(onClick = { showInfo = false }) { Text("Close") }
-            }
+}
+
+@Composable
+private fun AboutActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    iconBackground: Color,
+    iconTint: Color,
+    labelColor: Color,
+    subtitleColor: Color,
+    dark: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsIconTile(icon, iconBackground, iconTint, size = 42.dp, iconSize = 24.dp, cornerRadius = 14.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                color = labelColor,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.SansSerif,
+                softWrap = true
+            )
+            Text(
+                subtitle,
+                color = subtitleColor,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.SansSerif,
+                softWrap = true
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Icons.Default.ChevronRight,
+            contentDescription = "Open $title",
+            tint = settingsPalette(dark).secondary,
+            modifier = Modifier.size(28.dp)
         )
     }
+}
+
+@Composable
+private fun SnoozeSettingsScreen(
+    dark: Boolean,
+    value: String,
+    restoreValue: String,
+    unit: String,
+    maximumSnoozes: Int,
+    onValueChange: (String) -> Unit,
+    onUnitChange: (String) -> Unit,
+    onMaximumSnoozesChange: (Int) -> Unit,
+    onBack: () -> Unit
+) {
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val cardColor = palette.card
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val dividerColor = palette.divider
+    val iconBackground = palette.iconBackground
+
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "Snooze Settings",
+            subtitle = "Configure how and how often to snooze reminders",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.Notifications,
+            showSleepMark = true
+        )
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxWidth().padding(top = 76.dp).heightIn(max = 560.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 22.dp)
+            ) {
+                SnoozeSectionHeader(
+                    icon = Icons.Default.Snooze,
+                    title = "Snooze duration",
+                    description = "This duration is used when snoozing a reminder without choosing a custom snooze time.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        modifier = Modifier.weight(1.45f).height(62.dp).onFocusChanged { focus ->
+                            if (!focus.isFocused && value.isBlank()) onValueChange(restoreValue)
+                        },
+                        label = { Text("Value") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = primaryGreen,
+                            unfocusedBorderColor = palette.outline,
+                            focusedLabelColor = primaryGreen,
+                            unfocusedLabelColor = palette.secondary,
+                            focusedTextColor = labelColor,
+                            unfocusedTextColor = labelColor,
+                            focusedContainerColor = cardColor,
+                            unfocusedContainerColor = cardColor
+                        )
+                    )
+                    SnoozeUnitDropdown(
+                        unit = unit,
+                        dark = dark,
+                        onUnitChange = onUnitChange,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                HorizontalDivider(color = dividerColor, thickness = 1.dp)
+                Spacer(Modifier.height(18.dp))
+                SnoozeSectionHeader(
+                    icon = Icons.Default.Autorenew,
+                    title = "Maximum snoozes per reminder occurrence",
+                    description = "Maximum number of snoozes allowed for each reminder occurrence. The count resets on the next occurrence.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(1, 2, 3, 5, 10).forEach { limit ->
+                        val selected = maximumSnoozes == limit
+                        Surface(
+                            onClick = { onMaximumSnoozesChange(limit) },
+                            modifier = Modifier.weight(1f).height(50.dp),
+                            shape = RoundedCornerShape(17.dp),
+                            color = if (selected) ThemeManager.palette(dark).selectedBackground
+                                else ThemeManager.palette(dark).controlSurface,
+                            border = BorderStroke(
+                                if (selected) 1.5.dp else 1.dp,
+                                if (selected) primaryGreen else palette.outline
+                            ),
+                            shadowElevation = 1.dp
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    limit.toString(),
+                                    color = if (selected) primaryGreen else labelColor,
+                                    fontSize = 18.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontFamily = FontFamily.SansSerif
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnoozeSectionHeader(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    iconBackground: Color,
+    iconTint: Color,
+    labelColor: Color,
+    dark: Boolean
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsIconTile(icon, iconBackground, iconTint)
+        Spacer(Modifier.width(12.dp))
+        SettingsInlineLabel(
+            label = title,
+            description = description,
+            dark = dark,
+            color = labelColor,
+            tint = iconTint,
+            modifier = Modifier.weight(1f),
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun SnoozeUnitDropdown(
+    unit: String,
+    dark: Boolean,
+    onUnitChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = when (unit) {
+        "HOURS" -> "Hours"
+        "DAYS" -> "Days"
+        else -> "Minutes"
+    }
+    SettingsDropdown(
+        selected = label,
+        options = listOf("Minutes", "Hours", "Days"),
+        dark = dark,
+        onSelect = { onUnitChange(it.uppercase()) },
+        modifier = modifier,
+        height = 56.dp,
+        cornerRadius = 14.dp,
+        horizontalPadding = 14.dp,
+        fontSize = 16.sp
+    )
+}
+
+@Composable
+private fun AlarmSoundSettingsScreen(
+    dark: Boolean,
+    ringingDuration: Int,
+    defaultSound: Boolean,
+    defaultVibration: Boolean,
+    ringtoneName: String,
+    alarmVolume: Int,
+    exactAlarmAvailable: Boolean,
+    fullScreenAvailable: Boolean,
+    volumeAdjustable: Boolean,
+    onRingingDurationChange: (Int) -> Unit,
+    onDefaultSoundChange: (Boolean) -> Unit,
+    onDefaultVibrationChange: (Boolean) -> Unit,
+    onPickRingtone: () -> Unit,
+    onAlarmVolumeChange: (Float) -> Unit,
+    onAlarmVolumeChangeFinished: () -> Unit,
+    onTestRingtone: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
+    onOpenFullScreenSettings: () -> Unit,
+    onBack: () -> Unit
+) {
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val secondaryColor = palette.secondary
+    val dividerColor = palette.divider
+    val iconBackground = palette.iconBackground
+
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "Alarm & Sound",
+            subtitle = "Set alarm sound, vibration and volume",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.NotificationsActive
+        )
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxSize().padding(top = 76.dp),
+        ) {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 22.dp)
+            ) {
+                AlarmPreferenceRow(
+                    icon = Icons.Default.Alarm,
+                    label = "Ringing duration",
+                    description = "How long a loud alarm rings before MyTick stops its playback.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor
+                ) {
+                    AlarmDropdown(
+                        selected = "$ringingDuration ${if (ringingDuration == 1) "minute" else "minutes"}",
+                        options = listOf("1 minute", "2 minutes", "5 minutes", "10 minutes", "30 minutes"),
+                        dark = dark,
+                        onSelect = { selected ->
+                            onRingingDurationChange(selected.substringBefore(' ').toInt())
+                        }
+                    )
+                }
+                AlarmPreferenceRow(
+                    icon = Icons.Default.MusicNote,
+                    label = "Default sound",
+                    description = "Used by all reminders unless a specific reminder overrides it.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor
+                ) {
+                    Switch(
+                        checked = defaultSound,
+                        onCheckedChange = onDefaultSoundChange,
+                        modifier = Modifier.semantics { contentDescription = "Default sound" },
+                        colors = settingsSwitchColors(primaryGreen)
+                    )
+                }
+                AlarmPreferenceRow(
+                    icon = Icons.Default.Vibration,
+                    label = "Default vibration",
+                    description = "Used by all reminders unless a specific reminder overrides it.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor
+                ) {
+                    Switch(
+                        checked = defaultVibration,
+                        onCheckedChange = onDefaultVibrationChange,
+                        modifier = Modifier.semantics { contentDescription = "Default vibration" },
+                        colors = settingsSwitchColors(primaryGreen)
+                    )
+                }
+                AlarmPreferenceRow(
+                    icon = Icons.Default.Notifications,
+                    label = "Alarm sound",
+                    description = "Choose the alarm tone used by new reminders unless a reminder has its own sound.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor
+                ) {
+                    AlarmActionField(
+                        value = ringtoneName,
+                        description = "Choose alarm sound",
+                        dark = dark,
+                        onClick = onPickRingtone
+                    )
+                }
+
+                AlarmPreferenceRow(
+                    icon = Icons.Default.VolumeUp,
+                    label = "Alarm volume",
+                    description = if (volumeAdjustable) {
+                        "Controls playback volume for loud alarms. Older Android versions use the system alarm volume."
+                    } else {
+                        "Per-ringtone volume requires Android 9 or later; this device uses its system alarm volume."
+                    },
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor,
+                    showDivider = false
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = ThemeManager.palette(dark).iconBackground
+                    ) {
+                        Text(
+                            "$alarmVolume%",
+                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            color = primaryGreen,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.SansSerif
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.VolumeDown,
+                        contentDescription = "Minimum alarm volume",
+                        tint = secondaryColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Slider(
+                        value = alarmVolume.toFloat(),
+                        onValueChange = onAlarmVolumeChange,
+                        onValueChangeFinished = onAlarmVolumeChangeFinished,
+                        valueRange = 0f..100f,
+                        enabled = volumeAdjustable,
+                        modifier = Modifier.weight(1f).height(48.dp)
+                            .semantics { contentDescription = "Alarm volume, $alarmVolume percent" },
+                        colors = SliderDefaults.colors(
+                            thumbColor = primaryGreen,
+                            activeTrackColor = primaryGreen,
+                            inactiveTrackColor = ThemeManager.palette(dark).sliderInactive
+                        )
+                    )
+                    Icon(
+                        Icons.Default.VolumeUp,
+                        contentDescription = "Maximum alarm volume",
+                        tint = secondaryColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    OutlinedButton(
+                        onClick = onTestRingtone,
+                        enabled = alarmVolume > 0,
+                        modifier = Modifier.width(232.dp).height(48.dp),
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        border = BorderStroke(1.2.dp, primaryGreen),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryGreen)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Test ringtone", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+                HorizontalDivider(color = dividerColor, thickness = 1.dp)
+                AlarmPreferenceRow(
+                    icon = Icons.Default.VpnKey,
+                    label = "Alarm access",
+                    description = "Exact alarm access lets Android deliver alarms at their scheduled time. Change this permission in Android settings.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor
+                ) {
+                    AlarmActionField(
+                        value = if (exactAlarmAvailable) "Available" else "Permission needed",
+                        description = "Open exact alarm settings",
+                        dark = dark,
+                        onClick = onOpenExactAlarmSettings
+                    )
+                }
+                AlarmPreferenceRow(
+                    icon = Icons.Default.Fullscreen,
+                    label = "Full-screen alarm access",
+                    description = if (fullScreenAvailable) {
+                        "Full-screen access is available. Loud alarms can show alarm controls over the lock screen."
+                    } else {
+                        "Android may show a notification instead of opening alarm controls. Tap the notification to snooze or stop."
+                    },
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor,
+                    showDivider = false
+                ) {
+                    AlarmActionField(
+                        value = if (fullScreenAvailable) "Always" else "Permission needed",
+                        description = "Open full-screen alarm settings",
+                        dark = dark,
+                        onClick = onOpenFullScreenSettings
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlarmPreferenceRow(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    iconBackground: Color,
+    iconTint: Color,
+    labelColor: Color,
+    dark: Boolean,
+    dividerColor: Color,
+    showDivider: Boolean = true,
+    control: @Composable RowScope.() -> Unit
+) {
+    SettingsPreferenceRow(
+        icon = icon,
+        label = label,
+        iconBackground = iconBackground,
+        iconTint = iconTint,
+        labelColor = labelColor,
+        dividerColor = dividerColor,
+        dark = dark,
+        infoDescription = description,
+        rowMinHeight = 56.dp,
+        showDivider = showDivider,
+        control = control
+    )
+}
+
+@Composable
+private fun AlarmDropdown(
+    selected: String,
+    options: List<String>,
+    dark: Boolean,
+    onSelect: (String) -> Unit
+) {
+    SettingsDropdown(
+        selected = selected,
+        options = options,
+        dark = dark,
+        onSelect = onSelect,
+        modifier = Modifier.fillMaxWidth(0.45f).widthIn(min = 118.dp, max = 190.dp),
+        height = 40.dp,
+        cornerRadius = 11.dp,
+        horizontalPadding = 12.dp,
+        fontSize = 14.sp
+    )
+}
+
+@Composable
+private fun AlarmActionField(value: String, description: String, dark: Boolean, onClick: () -> Unit) {
+    val palette = ThemeManager.palette(dark)
+    val foreground = palette.textPrimary
+    val background = palette.controlSurface
+    val borderColor = palette.border
+
+    Row(
+        Modifier.fillMaxWidth(0.45f)
+            .widthIn(min = 118.dp, max = 190.dp)
+            .height(40.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(background)
+            .border(1.dp, borderColor, RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsSingleLineText(
+            text = value,
+            modifier = Modifier.weight(1f),
+            color = foreground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.SansSerif
+        )
+        Icon(Icons.Default.KeyboardArrowDown, contentDescription = description, tint = foreground)
+    }
+}
+
+@Composable
+private fun NotificationSettingsScreen(
+    dark: Boolean,
+    notificationsEnabled: Boolean,
+    soundEnabled: Boolean,
+    vibrationEnabled: Boolean,
+    openAlarmScreen: Boolean,
+    onNotificationsEnabledChange: (Boolean) -> Unit,
+    onSoundEnabledChange: (Boolean) -> Unit,
+    onVibrationEnabledChange: (Boolean) -> Unit,
+    onOpenAlarmScreenChange: (Boolean) -> Unit,
+    onBack: () -> Unit
+) {
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val dividerColor = palette.divider
+    val iconBackground = palette.iconBackground
+
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "Notification Settings",
+            subtitle = "Control how you get reminder notifications",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.NotificationsActive
+        )
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxWidth().padding(top = 76.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 28.dp)
+            ) {
+                NotificationToggleRow(
+                    icon = Icons.Default.Notifications,
+                    label = "Notifications",
+                    description = "Notification delivery also depends on Android notification permission and channel settings.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor,
+                    checked = notificationsEnabled,
+                    onCheckedChange = onNotificationsEnabledChange
+                )
+                NotificationToggleRow(
+                    icon = Icons.Default.VolumeUp,
+                    label = "Sound",
+                    description = "Play sound with reminder notifications when enabled.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor,
+                    checked = soundEnabled,
+                    onCheckedChange = onSoundEnabledChange
+                )
+                NotificationToggleRow(
+                    icon = Icons.Default.Vibration,
+                    label = "Vibration",
+                    description = "Vibrate with reminder notifications when enabled.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor,
+                    checked = vibrationEnabled,
+                    onCheckedChange = onVibrationEnabledChange
+                )
+
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconTile(Icons.Default.TouchApp, iconBackground, primaryGreen)
+                    Spacer(Modifier.width(12.dp))
+                    SettingsInlineLabel(
+                        label = "When notification is tapped",
+                        description = "Choose whether tapping a reminder notification opens its alarm controls or returns to the MyTick home screen.",
+                        dark = dark,
+                        color = labelColor,
+                        tint = primaryGreen,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    NotificationBehaviorOption(
+                        label = "Alarm screen",
+                        icon = Icons.Default.NotificationsActive,
+                        selected = openAlarmScreen,
+                        dark = dark,
+                        selectedColor = primaryGreen,
+                        labelColor = labelColor,
+                        onClick = { onOpenAlarmScreenChange(true) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    NotificationBehaviorOption(
+                        label = "Home screen",
+                        icon = Icons.Default.Home,
+                        selected = !openAlarmScreen,
+                        dark = dark,
+                        selectedColor = primaryGreen,
+                        labelColor = labelColor,
+                        onClick = { onOpenAlarmScreenChange(false) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationToggleRow(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    iconBackground: Color,
+    iconTint: Color,
+    labelColor: Color,
+    dark: Boolean,
+    dividerColor: Color,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    SettingsPreferenceRow(
+        icon = icon,
+        label = label,
+        iconBackground = iconBackground,
+        iconTint = iconTint,
+        labelColor = labelColor,
+        dividerColor = dividerColor,
+        dark = dark,
+        infoDescription = description,
+        rowMinHeight = 56.dp
+    ) {
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics { contentDescription = label },
+            colors = settingsSwitchColors(iconTint)
+        )
+    }
+}
+
+@Composable
+private fun NotificationBehaviorOption(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    dark: Boolean,
+    selectedColor: Color,
+    labelColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = ThemeManager.palette(dark)
+    val selectedBackground = palette.selectedBackground
+    val background = when {
+        selected -> selectedBackground
+        else -> palette.controlSurface
+    }
+    val borderColor = if (selected) selectedColor else palette.border
+    val contentColor = if (selected) selectedColor else labelColor
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        shape = RoundedCornerShape(17.dp),
+        color = background,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = 1.dp
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                label,
+                color = contentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.SansSerif,
+                maxLines = 2,
+                softWrap = true,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Clip
+            )
+        }
+    }
+}
+
+@Composable
+private fun GeneralSettingsScreen(
+    dark: Boolean,
+    onDarkChange: (Boolean) -> Unit,
+    twentyFour: Boolean,
+    onTwentyFourChange: (Boolean) -> Unit,
+    datePattern: String,
+    onDatePatternChange: (String) -> Unit,
+    weekStart: Int,
+    onWeekStartChange: (Int) -> Unit,
+    defaultAlarmType: String,
+    onDefaultAlarmTypeChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onAddShortcut: () -> Unit,
+    shortcutMessage: String?
+) {
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val subtitleColor = palette.secondary
+    val dividerColor = palette.divider
+    val iconBackground = palette.iconBackground
+
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "General Setting",
+            subtitle = "Personalize your reminder experience",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.Settings
+        )
+
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxSize().padding(top = 76.dp),
+        ) {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 10.dp, end = 10.dp, top = 13.dp, bottom = 22.dp)
+            ) {
+                SettingsPreferenceRow(
+                    icon = Icons.Default.DarkMode,
+                    label = "Dark theme",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dividerColor = dividerColor
+                ) {
+                    Switch(
+                        checked = dark,
+                        onCheckedChange = onDarkChange,
+                        modifier = Modifier.semantics { contentDescription = "Dark theme" },
+                        colors = settingsSwitchColors(primaryGreen)
+                    )
+                }
+                SettingsPreferenceRow(
+                    icon = Icons.Default.AccessTime,
+                    label = "24-hour time",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dividerColor = dividerColor
+                ) {
+                    Switch(
+                        checked = twentyFour,
+                        onCheckedChange = onTwentyFourChange,
+                        modifier = Modifier.semantics { contentDescription = "24-hour time" },
+                        colors = settingsSwitchColors(primaryGreen)
+                    )
+                }
+                SettingsPreferenceRow(
+                    icon = Icons.Default.CalendarToday,
+                    label = "Date format",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dividerColor = dividerColor
+                ) {
+                    GeneralPreferenceDropdown(
+                        selected = when (datePattern) {
+                            "dd/MM/yyyy" -> "D/M/Y"
+                            "yyyy-MM-dd" -> "Y-M-D"
+                            else -> "M D, Y"
+                        },
+                        options = listOf("M D, Y", "D/M/Y", "Y-M-D"),
+                        dark = dark,
+                        onSelect = { selected ->
+                            onDatePatternChange(
+                                when (selected) {
+                                    "D/M/Y" -> "dd/MM/yyyy"
+                                    "Y-M-D" -> "yyyy-MM-dd"
+                                    else -> "MMM d, yyyy"
+                                }
+                            )
+                        }
+                    )
+                }
+                SettingsPreferenceRow(
+                    icon = Icons.Default.CalendarMonth,
+                    label = "Start of week",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dividerColor = dividerColor
+                ) {
+                    GeneralPreferenceDropdown(
+                        selected = if (weekStart == DayOfWeek.MONDAY.value) "Monday" else "Sunday",
+                        options = listOf("Monday", "Sunday"),
+                        dark = dark,
+                        onSelect = { onWeekStartChange(if (it == "Monday") DayOfWeek.MONDAY.value else DayOfWeek.SUNDAY.value) }
+                    )
+                }
+                SettingsPreferenceRow(
+                    icon = Icons.Default.Notifications,
+                    label = "Default reminder type",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dividerColor = dividerColor
+                ) {
+                    GeneralPreferenceDropdown(
+                        selected = if (defaultAlarmType == "NOTIFICATION") "Notification" else "Alarm",
+                        options = listOf("Notification", "Alarm"),
+                        dark = dark,
+                        onSelect = { onDefaultAlarmTypeChange(if (it == "Notification") "NOTIFICATION" else "LOUD_ALARM") }
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconTile(Icons.Default.Home, iconBackground, primaryGreen)
+                    Spacer(Modifier.width(12.dp))
+                    SettingsInlineLabel(
+                        label = "Home screen shortcut",
+                        description = "Add a + Reminder shortcut to your home screen to open the new reminder form directly.",
+                        dark = dark,
+                        color = labelColor,
+                        tint = primaryGreen,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        infoButtonSize = 32.dp,
+                        infoIconSize = 25.dp
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .shadow(5.dp, androidx.compose.foundation.shape.CircleShape)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    ThemeManager.palette(dark).actionGradientStart,
+                                    ThemeManager.palette(dark).actionGradientEnd
+                                )
+                            )
+                        )
+                        .clickable(onClick = onAddShortcut)
+                        .semantics { contentDescription = "+ Add + Reminder to Home screen" }
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = ThemeManager.palette(dark).onPrimary, modifier = Modifier.size(27.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Add + Reminder to Home screen",
+                        color = ThemeManager.palette(dark).onPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.SansSerif,
+                        softWrap = true
+                    )
+                }
+                shortcutMessage?.let {
+                    Text(
+                        it,
+                        Modifier.padding(top = 8.dp, start = 10.dp, end = 10.dp),
+                        color = ThemeManager.palette(dark).textSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneralPreferenceDropdown(
+    selected: String,
+    options: List<String>,
+    dark: Boolean,
+    onSelect: (String) -> Unit
+) {
+    SettingsDropdown(
+        selected = selected,
+        options = options,
+        dark = dark,
+        onSelect = onSelect,
+        modifier = Modifier.fillMaxWidth(0.56f).widthIn(min = 120.dp, max = 190.dp),
+        height = 40.dp,
+        cornerRadius = 10.dp,
+        horizontalPadding = 13.dp,
+        fontSize = 16.sp,
+        fieldBackground = settingsPalette(dark).fieldSurface
+    )
 }
 
 private enum class AppLockDialogMode { ENABLE, CHANGE, DISABLE }
@@ -2775,7 +4048,7 @@ private fun AppLockCredentialDialog(
         AppLockDialogMode.DISABLE -> "Verify App Lock Password"
     }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = {
             current = ""
             password = ""
@@ -2852,34 +4125,6 @@ private fun AppLockCredentialDialog(
             }) { Text("Cancel") }
         }
     )
-}
-
-@Composable
-fun SettingsToggle(
-    label: String,
-    checked: Boolean,
-    infoDescription: String? = null,
-    onChecked: (Boolean) -> Unit
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            label,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            softWrap = false,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-        )
-        infoDescription?.let { SettingsInfoButton(it) }
-        Switch(
-            checked = checked,
-            onCheckedChange = onChecked,
-            modifier = Modifier.semantics { contentDescription = label }
-        )
-    }
 }
 
 internal fun isFutureSchedule(scheduledAt: Long, now: Long = System.currentTimeMillis()) = scheduledAt > now
@@ -3140,12 +4385,9 @@ fun ManualTimeDialog(initial: ZonedDateTime, onDismiss: () -> Unit, onConfirm: (
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        AppPopupSurface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(30.dp),
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.outlineVariant),
-            shadowElevation = 18.dp
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(30.dp)
         ) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
@@ -3502,11 +4744,13 @@ internal fun ThemedDropdownMenu(
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = true)
     ) {
+        val popupPalette = appPopupPalette(AppPreferencesState.darkMode.value)
         Surface(
-            modifier = modifier.width(IntrinsicSize.Max).widthIn(max = 320.dp),
+            modifier = modifier.width(IntrinsicSize.Max).widthIn(max = 320.dp)
+                .border(1.dp, popupPalette.outline.copy(alpha = 0.7f), bubbleShape),
             shape = bubbleShape,
-            color = appElevatedSurfaceColor(),
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            color = popupPalette.surface,
+            contentColor = popupPalette.text,
             shadowElevation = 4.dp
         ) {
             Column(

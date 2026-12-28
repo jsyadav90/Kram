@@ -1,35 +1,50 @@
 package com.offline.reminder.backup
 
 import android.app.Activity
-import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.text.format.DateFormat
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,50 +56,74 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.offline.reminder.SettingsCard
-import com.offline.reminder.SettingsToggle
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.RowScope
+import com.offline.reminder.AppAlertDialog
+import com.offline.reminder.AppPreferencesState
+import com.offline.reminder.SettingsScreenHeader
+import com.offline.reminder.ThemeManager
+import com.offline.reminder.SettingsPageContent
+import com.offline.reminder.SettingsDropdown
+import com.offline.reminder.SettingsPreferenceRow
+import com.offline.reminder.SettingsSingleLineText
+import com.offline.reminder.appPopupPalette
+import com.offline.reminder.settingsPalette
+import com.offline.reminder.settingsSwitchColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.DayOfWeek
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
-import java.util.Locale
 
 @Composable
-fun BackupRestoreSettings(context: Context, onMessage: (String) -> Unit) {
+fun BackupRestoreSettings(
+    context: Context,
+    dark: Boolean,
+    cleanupValue: String,
+    cleanupUnit: String,
+    onCleanupValueChange: (String) -> Unit,
+    onCleanupUnitChange: (String) -> Unit,
+    onMessage: (String) -> Unit,
+    onBack: () -> Unit
+) {
     val scope = rememberCoroutineScope()
     val preferences = remember { context.getSharedPreferences("backup_state", Context.MODE_PRIVATE) }
     var enabled by remember { mutableStateOf(BackupStateStore.backupEnabled(context)) }
+    var automaticEnabled by remember { mutableStateOf(BackupStateStore.automaticEnabled(context)) }
     var folderUri by remember { mutableStateOf(BackupStateStore.folderUri(context)) }
     var frequency by remember { mutableStateOf(BackupStateStore.frequency(context)) }
-    var hour by remember { mutableIntStateOf(BackupStateStore.scheduleHour(context)) }
-    var minute by remember { mutableIntStateOf(BackupStateStore.scheduleMinute(context)) }
-    var weeklyDay by remember { mutableIntStateOf(BackupStateStore.weeklyDay(context)) }
-    var monthlyDate by remember { mutableStateOf(BackupStateStore.monthlyDate(context).toString()) }
     var status by remember { mutableStateOf(BackupStateStore.status(context)) }
     var lastSuccess by remember { mutableStateOf(BackupStateStore.lastSuccess(context)) }
     var lastError by remember { mutableStateOf(BackupStateStore.lastError(context)) }
     var showSecurityDialog by remember { mutableStateOf(false) }
+    var showDisableConfirmation by remember { mutableStateOf(false) }
+    var securityMenuExpanded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(status == "IN_PROGRESS") }
+    var disablingBackup by remember { mutableStateOf(false) }
+    var pendingEnable by remember { mutableStateOf(false) }
 
     fun refreshState() {
         enabled = BackupStateStore.backupEnabled(context)
+        automaticEnabled = BackupStateStore.automaticEnabled(context)
         folderUri = BackupStateStore.folderUri(context)
         frequency = BackupStateStore.frequency(context)
-        hour = BackupStateStore.scheduleHour(context)
-        minute = BackupStateStore.scheduleMinute(context)
-        weeklyDay = BackupStateStore.weeklyDay(context)
-        monthlyDate = BackupStateStore.monthlyDate(context).toString()
         status = BackupStateStore.status(context)
         lastSuccess = BackupStateStore.lastSuccess(context)
         lastError = BackupStateStore.lastError(context)
-        busy = status == "IN_PROGRESS"
+        busy = status == "IN_PROGRESS" || disablingBackup
     }
 
     DisposableEffect(preferences) {
@@ -108,11 +147,24 @@ fun BackupRestoreSettings(context: Context, onMessage: (String) -> Unit) {
                     }
                     folderUri = treeUri
                     onMessage("MyTick backup folder is ready in the selected local storage location.")
-                    if (enabled && !hasBackupSecurity(context)) showSecurityDialog = true
+                    if (pendingEnable) {
+                        if (hasBackupSecurity(context)) {
+                            BackupStateStore.setBackupEnabled(context, true)
+                            enabled = true
+                            automaticEnabled = BackupStateStore.automaticEnabled(context)
+                            pendingEnable = false
+                        } else {
+                            showSecurityDialog = true
+                        }
+                    }
                 } catch (failure: Exception) {
+                    pendingEnable = false
                     onMessage(failure.message ?: "Could not use the selected backup folder.")
                 }
             }
+        } else if (pendingEnable) {
+            pendingEnable = false
+            onMessage("Local backup remains off until a folder is selected.")
         }
     }
 
@@ -135,174 +187,671 @@ fun BackupRestoreSettings(context: Context, onMessage: (String) -> Unit) {
         )
     }
 
-    fun chooseTime() {
-        TimePickerDialog(
-            context,
-            { _, selectedHour, selectedMinute ->
-                hour = selectedHour
-                minute = selectedMinute
-                BackupStateStore.setScheduleTime(context, selectedHour, selectedMinute)
-            },
-            hour,
-            minute,
-            DateFormat.is24HourFormat(context)
-        ).show()
+    val folderPermissionAvailable = remember(folderUri) {
+        folderUri?.let { uri ->
+            context.contentResolver.persistedUriPermissions.any { permission ->
+                permission.uri == uri && permission.isReadPermission && permission.isWritePermission
+            }
+        } ?: false
     }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Backup & Restore", style = MaterialTheme.typography.titleMedium, maxLines = 1)
-        SettingsCard("Local backup") {
-            SettingsToggle("Backup", enabled) { turnOn ->
-                enabled = turnOn
-                BackupStateStore.setBackupEnabled(context, turnOn)
-                if (turnOn) {
-                    if (folderUri == null) chooseFolder()
-                    else if (!hasBackupSecurity(context)) showSecurityDialog = true
-                }
-            }
-            Text(
-                if (enabled) "Choose where backups are saved and how often they run."
-                else "Turn on backup to show folder and automatic backup settings.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    val securityConfigured = hasBackupSecurity(context)
+    LaunchedEffect(enabled, folderPermissionAvailable, securityConfigured) {
+        if (enabled && (!folderPermissionAvailable || !securityConfigured)) {
+            BackupStateStore.setBackupEnabled(context, false)
+            enabled = false
+            automaticEnabled = false
+            onMessage("Local backup was turned off because its folder or security setup is incomplete.")
         }
+    }
+    val savedCleanupValue = context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
+        .getInt("cleanup_value", 30).coerceIn(1, 365).toString()
+    val palette = settingsPalette(dark)
+    val background = palette.background
+    val cardColor = palette.card
+    val primaryGreen = palette.primary
+    val labelColor = palette.label
+    val dividerColor = palette.divider
+    val iconBackground = palette.iconBackground
 
-        if (enabled) {
-            SettingsCard("Backup folder") {
-                Text(if (folderUri == null) "Choose a local storage location" else "MyTick folder is ready")
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = ::chooseFolder,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (folderUri == null) "Choose folder" else "Change folder") }
-                Text(
-                    "MyTick creates its own folder inside the location you choose. Android requires this one-time permission so the backup stays outside the app after uninstall.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            SettingsCard("Automatic backup") {
-                Text("Back up reminders and saved settings:", style = MaterialTheme.typography.bodyMedium)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+    Box(
+        Modifier.fillMaxSize()
+            .background(background)
+            .padding(vertical = 6.dp)
+    ) {
+        SettingsScreenHeader(
+            title = "Data & Storage",
+            subtitle = "Manage backups, storage and data cleanup",
+            dark = dark,
+            onBack = onBack,
+            trailingIcon = Icons.Default.Storage
+        )
+        SettingsPageContent(
+            dark = dark,
+            modifier = Modifier.fillMaxSize().padding(top = 76.dp),
+        ) {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 22.dp)
+            ) {
+                BackupPreferenceRow(
+                    icon = Icons.Default.SdStorage,
+                    label = "Local backup",
+                    description = "Local backups store reminders and saved settings in the selected folder.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor
                 ) {
-                    listOf(
-                        "IMMEDIATELY" to "Immediately",
-                        "DAILY" to "Daily",
-                        "WEEKLY" to "Weekly",
-                        "MONTHLY" to "Monthly"
-                    ).forEach { (value, label) ->
-                        FilterChip(
-                            selected = frequency == value,
-                            onClick = {
-                                BackupStateStore.setFrequency(context, value)
-                                frequency = value
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { turnOn ->
+                            if (turnOn) {
+                                pendingEnable = true
+                                when {
+                                    folderUri == null || !folderPermissionAvailable -> chooseFolder()
+                                    !securityConfigured -> showSecurityDialog = true
+                                    else -> {
+                                        try {
+                                            BackupStateStore.setBackupEnabled(context, true)
+                                            enabled = true
+                                            automaticEnabled = BackupStateStore.automaticEnabled(context)
+                                            pendingEnable = false
+                                        } catch (failure: Exception) {
+                                            pendingEnable = false
+                                            onMessage(failure.message ?: "Could not enable Local backup.")
+                                        }
+                                    }
+                                }
+                            } else {
+                                showDisableConfirmation = true
+                            }
+                        },
+                        enabled = !busy && !pendingEnable,
+                        modifier = Modifier.semantics { contentDescription = "Local backup" },
+                        colors = settingsSwitchColors(primaryGreen, ThemeManager.palette(dark).disabled)
+                    )
+                }
+                if (enabled) {
+                    BackupPreferenceRow(
+                        icon = Icons.Default.Folder,
+                        label = "Backup folder",
+                        description = "Backups are saved in a MyTick folder inside the selected Android storage location. Android requires persistent folder access so backups can remain available outside the app after uninstall. If the folder becomes unavailable, choose it again.",
+                        iconBackground = iconBackground,
+                        iconTint = primaryGreen,
+                        labelColor = labelColor,
+                        dark = dark,
+                        dividerColor = dividerColor
+                    ) {
+                        BackupActionField(
+                            value = when {
+                                folderUri == null -> "Choose folder"
+                                !folderPermissionAvailable -> "Access unavailable"
+                                else -> "MyTick"
                             },
-                            label = { Text(label) }
+                            dark = dark,
+                            enabled = !busy,
+                            leadingIcon = Icons.Default.Folder,
+                            onClick = ::chooseFolder
                         )
                     }
-                }
-
-                if (frequency != "IMMEDIATELY") {
-                    OutlinedButton(onClick = ::chooseTime, modifier = Modifier.fillMaxWidth()) {
-                        Text("Backup time: ${formatScheduleTime(context, hour, minute)}")
-                    }
-                }
-
-                if (frequency == "WEEKLY") {
-                    Text("Day of week", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    BackupPreferenceRow(
+                        icon = Icons.Default.EventRepeat,
+                        label = "Automatic backup",
+                        description = "Immediately queues a backup after saved data changes. Daily, weekly and monthly backups use WorkManager and may be delayed while Android saves battery. Back Up Now runs a separate manual backup.",
+                        iconBackground = iconBackground,
+                        iconTint = primaryGreen,
+                        labelColor = labelColor,
+                        dark = dark,
+                        dividerColor = dividerColor
                     ) {
-                        DayOfWeek.values().forEach { day ->
-                            FilterChip(
-                                selected = weeklyDay == day.value,
+                        BackupDropdown(
+                            selected = when {
+                                !automaticEnabled -> "Off"
+                                frequency == "DAILY" -> "Daily"
+                                frequency == "WEEKLY" -> "Weekly"
+                                frequency == "MONTHLY" -> "Monthly"
+                                else -> "Immediately"
+                            },
+                            options = listOf("Immediately", "Daily", "Weekly", "Monthly", "Off"),
+                            dark = dark,
+                            enabled = enabled,
+                            onSelect = { selection ->
+                                if (selection == "Off") {
+                                    automaticEnabled = false
+                                    BackupStateStore.setAutomaticEnabled(context, false)
+                                } else {
+                                    val selectedFrequency = when (selection) {
+                                        "Daily" -> "DAILY"
+                                        "Weekly" -> "WEEKLY"
+                                        "Monthly" -> "MONTHLY"
+                                        else -> "IMMEDIATELY"
+                                    }
+                                    BackupStateStore.setAutomaticEnabled(context, true)
+                                    automaticEnabled = true
+                                    BackupStateStore.setFrequency(context, selectedFrequency)
+                                    frequency = selectedFrequency
+                                }
+                            }
+                        )
+                    }
+
+                    Column {
+                        SettingsPreferenceRow(
+                            icon = Icons.Default.Layers,
+                            label = "Backup status",
+                            infoDescription = "Status and completion time come from the verified backup operation. Restore can be started from the app's local-backup restore flow.",
+                            iconBackground = iconBackground,
+                            iconTint = primaryGreen,
+                            labelColor = labelColor,
+                            dividerColor = dividerColor,
+                            dark = dark,
+                            rowMinHeight = 52.dp,
+                            iconSize = 42.dp,
+                            iconCornerRadius = 14.dp,
+                            labelFontSize = 15.sp,
+                            showDivider = false
+                        ) {}
+                        Spacer(Modifier.height(7.dp))
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val statusText = when (status) {
+                                "SUCCESS" -> if (lastSuccess > 0L) {
+                                    "Last backup: ${formatBackupTime(lastSuccess)}"
+                                } else {
+                                    "Backup completed"
+                                }
+                                "IN_PROGRESS" -> "Backup in progress"
+                                "FAILED" -> lastError ?: "Backup failed"
+                                "SETUP_REQUIRED" -> "Setup required"
+                                else -> "Never backed up"
+                            }
+                            val statusIcon = when (status) {
+                                "SUCCESS" -> Icons.Default.CheckCircle
+                                "IN_PROGRESS" -> null
+                                "FAILED" -> Icons.Default.ErrorOutline
+                                "SETUP_REQUIRED" -> Icons.Default.Warning
+                                else -> Icons.Default.Cloud
+                            }
+                            val statusTint = when (status) {
+                                "FAILED", "SETUP_REQUIRED" -> ThemeManager.palette(dark).error
+                                else -> primaryGreen
+                            }
+                            Row(
+                                Modifier.weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(ThemeManager.palette(dark).selectedBackground)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (status == "IN_PROGRESS") {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = primaryGreen,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(statusIcon ?: Icons.Default.Cloud, null, tint = statusTint, modifier = Modifier.size(21.dp))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    statusText,
+                                    color = if (status == "FAILED" || status == "SETUP_REQUIRED") statusTint else labelColor,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = FontFamily.SansSerif,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(Modifier.width(1.dp).height(32.dp).background(dividerColor))
+                            Button(
+                                enabled = enabled && !busy && folderPermissionAvailable &&
+                                    BackupStateStore.backupReady(context),
                                 onClick = {
-                                    weeklyDay = day.value
-                                    BackupStateStore.setWeeklyDay(context, day.value)
+                                    busy = true
+                                    BackupStateStore.markAttempt(context)
+                                    BackupScheduler.enqueueManual(context)
                                 },
-                                label = { Text(day.getDisplayName(TextStyle.SHORT, Locale.getDefault())) }
+                                modifier = Modifier.weight(0.9f).height(46.dp),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryGreen)
+                            ) {
+                                if (busy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = ThemeManager.palette(dark).onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (busy) "Backing up" else "Back Up Now",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(
+                        Modifier.padding(top = 8.dp),
+                        color = dividerColor,
+                        thickness = 1.dp
+                    )
+                    BackupPreferenceRow(
+                        icon = Icons.Default.Security,
+                        label = "Backup security",
+                        description = "Backup archives are encrypted. The passkey protects access to their encryption key; losing it and enough recovery answers can make an archive unrecoverable.",
+                        iconBackground = iconBackground,
+                        iconTint = primaryGreen,
+                        labelColor = labelColor,
+                        dark = dark,
+                        dividerColor = dividerColor
+                    ) {
+                        Box {
+                            BackupActionField(
+                                value = if (securityConfigured) "Enabled (Password set)" else "Disabled",
+                                dark = dark,
+                                enabled = !busy,
+                                onClick = { securityMenuExpanded = true }
                             )
+                            DropdownMenu(
+                                expanded = securityMenuExpanded,
+                                onDismissRequest = { securityMenuExpanded = false },
+                                modifier = Modifier.widthIn(min = 180.dp, max = 240.dp),
+                                containerColor = appPopupPalette(dark).surface
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (securityConfigured) "Change password or recovery" else "Enable password protection"
+                                        )
+                                    },
+                                    onClick = {
+                                        securityMenuExpanded = false
+                                        showSecurityDialog = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
-
-                if (frequency == "MONTHLY") {
-                    OutlinedTextField(
-                        value = monthlyDate,
-                        onValueChange = { value ->
-                            monthlyDate = value.filter(Char::isDigit).take(2)
-                            monthlyDate.toIntOrNull()?.takeIf { it in 1..31 }?.let {
-                                BackupStateStore.setMonthlyDate(context, it)
-                            }
-                        },
-                        label = { Text("Day of month (1–31)") },
-                        supportingText = { Text("If a month is shorter, its last day is used.") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Text(
-                    "Android can delay scheduled backups while the device is idle.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            SettingsCard("Backup status") {
-                Text(
-                    when (status) {
-                        "SUCCESS" -> "Last backup completed"
-                        "IN_PROGRESS" -> "Backup in progress"
-                        "FAILED", "SETUP_REQUIRED" -> lastError ?: "Backup needs attention"
-                        else -> "Never backed up"
-                    }
-                )
-                if (lastSuccess > 0L) Text("Last successful: ${formatBackupTime(lastSuccess)}")
-                if (status == "FAILED" || status == "SETUP_REQUIRED") {
-                    lastError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-                Button(
-                    enabled = !busy && BackupStateStore.backupReady(context),
-                    onClick = {
-                        busy = true
-                        BackupStateStore.setStatus(context, "IN_PROGRESS")
-                        BackupScheduler.enqueueManual(context)
-                    },
-                    modifier = Modifier.fillMaxWidth()
+                BackupPreferenceRow(
+                    icon = Icons.Default.Delete,
+                    label = "Auto-delete completed reminders",
+                    description = "Only completed reminders are affected. The retention period starts from their completion date. Deleted reminders may not be recoverable; pending reminders and future recurring occurrences are kept.",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dark = dark,
+                    dividerColor = dividerColor,
+                    showDivider = false
                 ) {
-                    if (busy) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                    else Text("Back Up Now")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = cleanupValue,
+                            onValueChange = { input ->
+                                val entered = input.filter(Char::isDigit).take(3)
+                                if (entered.isEmpty() || entered.toIntOrNull()?.let { it in 1..365 } == true) {
+                                    onCleanupValueChange(entered)
+                                }
+                            },
+                            modifier = Modifier.width(64.dp)
+                                .heightIn(min = 56.dp)
+                                .onFocusChanged { focus ->
+                                    if (!focus.isFocused && cleanupValue.isBlank()) {
+                                        onCleanupValueChange(savedCleanupValue)
+                                    }
+                                },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = primaryGreen,
+                                unfocusedBorderColor = ThemeManager.palette(dark).border,
+                                focusedTextColor = labelColor,
+                                unfocusedTextColor = labelColor,
+                                focusedContainerColor = cardColor,
+                                unfocusedContainerColor = cardColor
+                            )
+                        )
+                        BackupDropdown(
+                            selected = cleanupUnit.lowercase().replaceFirstChar { it.uppercase() },
+                            options = listOf("Days", "Months", "Years"),
+                            dark = dark,
+                            modifier = Modifier.width(86.dp),
+                            onSelect = { selected ->
+                                onCleanupUnitChange(selected.uppercase())
+                            }
+                        )
+                    }
                 }
-            }
-
-            SettingsCard("Backup security") {
-                val securityConfigured = hasBackupSecurity(context)
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = { showSecurityDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (securityConfigured) "Update backup security" else "Set backup security") }
             }
         }
+    }
+
+    if (showDisableConfirmation) {
+        AppAlertDialog(
+            onDismissRequest = { showDisableConfirmation = false },
+            title = {
+                BackupDialogTitle(
+                    title = "Turn off local backup?",
+                    icon = Icons.Default.CloudOff,
+                    dark = dark
+                )
+            },
+            text = {
+                val palette = settingsPalette(dark)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ThemeManager.palette(dark).surfaceVariant)
+                        .border(1.dp, palette.outline.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BackupWarningLine(
+                        icon = Icons.Default.NotificationsOff,
+                        text = "Automatic and manual backups will be disabled.",
+                        dark = dark,
+                        destructive = true
+                    )
+                    BackupWarningLine(
+                        icon = Icons.Default.Key,
+                        text = "This device's saved passphrase and recovery-question setup will be removed.",
+                        dark = dark
+                    )
+                    BackupWarningLine(
+                        icon = Icons.Default.Storage,
+                        text = "Existing backup files will be kept, but restoring them requires the old passphrase and recovery answers.",
+                        dark = dark
+                    )
+                    BackupWarningLine(
+                        icon = Icons.Default.Refresh,
+                        text = "Enabling Local backup again requires setting a new passphrase and recovery questions.",
+                        dark = dark
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                    showDisableConfirmation = false
+                    disablingBackup = true
+                    busy = true
+                    try {
+                        BackupStateStore.setBackupEnabled(context, false)
+                        enabled = false
+                        automaticEnabled = false
+                    } catch (failure: Exception) {
+                        disablingBackup = false
+                        refreshState()
+                        onMessage(failure.message ?: "Could not turn off Local backup.")
+                        return@Button
+                    }
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                BackupStateStore.clearBackupSecurity(context)
+                            }
+                        } catch (failure: Exception) {
+                            onMessage(failure.message ?: "Could not remove backup security settings.")
+                        } finally {
+                            disablingBackup = false
+                            refreshState()
+                        }
+                    }
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = appPopupPalette(dark).accent,
+                        contentColor = ThemeManager.palette(dark).onPrimary
+                    )
+                ) {
+                    Icon(Icons.Default.PowerSettingsNew, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Turn off")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showDisableConfirmation = false },
+                    shape = CircleShape
+                ) { Text("Cancel") }
+            }
+        )
     }
 
     if (showSecurityDialog) {
         BackupSecurityDialog(
             context = context,
             setupMode = !hasBackupSecurity(context),
-            onDismiss = { showSecurityDialog = false },
+            onDismiss = {
+                showSecurityDialog = false
+                if (pendingEnable) {
+                    pendingEnable = false
+                    onMessage("Local backup remains off until passkey and recovery questions are set.")
+                }
+            },
             onComplete = { message ->
                 showSecurityDialog = false
-                onMessage(message)
+                if (pendingEnable) {
+                    try {
+                        BackupStateStore.setBackupEnabled(context, true)
+                        enabled = true
+                        automaticEnabled = BackupStateStore.automaticEnabled(context)
+                        pendingEnable = false
+                        onMessage("Local backup is enabled. $message")
+                    } catch (failure: Exception) {
+                        pendingEnable = false
+                        onMessage(failure.message ?: "Backup security was saved, but Local backup could not be enabled.")
+                    }
+                } else {
+                    onMessage(message)
+                }
             }
         )
     }
+}
 
+@Composable
+private fun BackupDialogTitle(
+    title: String,
+    icon: ImageVector,
+    dark: Boolean
+) {
+    val palette = settingsPalette(dark)
+    val accent = appPopupPalette(dark).accent
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(palette.iconBackground),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(23.dp))
+        }
+        Text(
+            title,
+            Modifier.weight(1f),
+            color = palette.label,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.SansSerif
+        )
+    }
+}
+
+@Composable
+private fun BackupInfoBanner(text: String, dark: Boolean) {
+    val palette = settingsPalette(dark)
+    val accent = appPopupPalette(dark).accent
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(palette.iconBackground)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            Icons.Default.Info,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(text, color = palette.label, fontSize = 12.sp, lineHeight = 16.sp)
+    }
+}
+
+@Composable
+private fun BackupWarningLine(
+    icon: ImageVector,
+    text: String,
+    dark: Boolean,
+    destructive: Boolean = false
+) {
+    val palette = settingsPalette(dark)
+    val accent = appPopupPalette(dark).accent
+    val theme = ThemeManager.palette(dark)
+    val iconTint = if (destructive) theme.error else accent
+    val iconBackground = if (destructive) theme.errorContainer else palette.iconBackground
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(iconBackground),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(21.dp))
+        }
+        Text(text, Modifier.weight(1f), color = palette.label, fontSize = 13.sp, lineHeight = 17.sp)
+    }
+}
+
+@Composable
+private fun BackupPreferenceRow(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    iconBackground: Color,
+    iconTint: Color,
+    labelColor: Color,
+    dark: Boolean,
+    dividerColor: Color,
+    showDivider: Boolean = true,
+    control: @Composable RowScope.() -> Unit
+) {
+    SettingsPreferenceRow(
+        icon = icon,
+        label = label,
+        infoDescription = description,
+        iconBackground = iconBackground,
+        iconTint = iconTint,
+        labelColor = labelColor,
+        dividerColor = dividerColor,
+        dark = dark,
+        rowMinHeight = 70.dp,
+        rowVerticalPadding = 7.dp,
+        iconSize = 42.dp,
+        iconCornerRadius = 14.dp,
+        leadingSpacing = 10.dp,
+        labelFontSize = 15.sp,
+        infoButtonSize = 30.dp,
+        infoIconSize = 18.dp,
+        infoCloseLabel = "Got it",
+        showDivider = showDivider
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+            content = control
+        )
+    }
+}
+
+@Composable
+private fun BackupActionField(
+    value: String,
+    dark: Boolean,
+    enabled: Boolean,
+    leadingIcon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    val theme = ThemeManager.palette(dark)
+    val foreground = theme.textPrimary
+    val surface = theme.controlSurface
+    val borderColor = theme.border
+    Row(
+        Modifier.widthIn(min = 112.dp, max = 156.dp)
+            .height(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(surface)
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        leadingIcon?.let {
+            Icon(it, contentDescription = null, tint = foreground, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        SettingsSingleLineText(
+            text = value,
+            modifier = Modifier.weight(1f),
+            color = foreground,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.SansSerif
+        )
+        Icon(
+            Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+            tint = foreground,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun BackupDropdown(
+    selected: String,
+    options: List<String>,
+    dark: Boolean,
+    modifier: Modifier = Modifier.width(148.dp),
+    enabled: Boolean = true,
+    onSelect: (String) -> Unit
+) {
+    SettingsDropdown(
+        selected = selected,
+        options = options,
+        dark = dark,
+        onSelect = onSelect,
+        modifier = modifier,
+        height = 52.dp,
+        cornerRadius = 14.dp,
+        horizontalPadding = 10.dp,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        arrowSize = 20.dp,
+        enabled = enabled
+    )
 }
 
 @Composable
@@ -393,7 +942,7 @@ fun BackupInstallFlow(
     }
 
     if (showBackupList) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showBackupList = false },
             title = { Text("Choose a backup") },
             text = {
@@ -559,7 +1108,7 @@ fun BackupInstallFlow(
     }
 
     if (!needsNewPasskey) preparedRestore?.let { prepared ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {
                 prepared.masterKey.fill(0)
                 preparedRestore = null
@@ -609,7 +1158,7 @@ fun BackupInstallFlow(
     }
 
     restoreResult?.let { result ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {},
             title = { Text("Restore complete") },
             text = {
@@ -624,7 +1173,8 @@ fun BackupInstallFlow(
             },
             confirmButton = {
                 TextButton(onClick = { onRestoreComplete(result) }) { Text("Continue to MyTick") }
-            }
+            },
+            showCloseButton = false
         )
     }
 }
@@ -643,6 +1193,7 @@ private fun BackupSecurityDialog(
     onComplete: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val dark = AppPreferencesState.darkMode.value
     var selectedTab by remember { mutableIntStateOf(0) }
     var passkeyReady by remember { mutableStateOf(!setupMode) }
     var passkey by remember { mutableStateOf("") }
@@ -658,6 +1209,8 @@ private fun BackupSecurityDialog(
     var includeThird by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var passkeyValidationAttempted by remember { mutableStateOf(false) }
+    var questionValidationAttempted by remember { mutableStateOf(false) }
 
     LaunchedEffect(setupMode) {
         if (!setupMode) {
@@ -708,53 +1261,129 @@ private fun BackupSecurityDialog(
         }
     }
 
-    AlertDialog(
+    fun continueToQuestions() {
+        passkeyValidationAttempted = true
+        when {
+            passkey.length !in 6..18 -> error = "Use a passkey from 6 to 18 characters."
+            passkey != passkeyConfirmation -> error = "The passkeys do not match."
+            else -> {
+                passkeyReady = true
+                selectedTab = 1
+                error = null
+            }
+        }
+    }
+
+    fun saveSetupQuestions() {
+        questionValidationAttempted = true
+        error = validateQuestionDrafts()?.let { "Fix the highlighted recovery fields." }
+        if (error == null) {
+            val questionSet = collectQuestions()
+            val newPasskey = passkey.toCharArray()
+            busy = true
+            scope.launch {
+                var created: CreatedBackupKey? = null
+                try {
+                    val createdKey = withContext(Dispatchers.IO) {
+                        BackupCrypto.createKey(newPasskey, questionSet)
+                    }
+                    created = createdKey
+                    withContext(Dispatchers.IO) {
+                        persistCreatedSecurity(context, createdKey)
+                    }
+                    onComplete("Backup passkey and recovery questions are saved.")
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Could not save backup security."
+                } finally {
+                    created?.masterKey?.fill(0)
+                    questionSet.forEach { it.answer.fill('\u0000') }
+                    newPasskey.fill('\u0000')
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val helperText = when {
+        selectedTab == 0 && setupMode -> "Set the passkey first. It must be 6–18 characters."
+        selectedTab == 0 && !passkeyCredentialVerified ->
+            "Verify your current passkey, or use recovery answers if you forgot it."
+        selectedTab == 0 -> "Your current credential is verified. Set a new passkey to continue."
+        setupMode -> "Set two questions and answers. A third is optional; recovery accepts any two correct answers."
+        !currentAnswersVerified -> "Enter your current answers. At least two must be correct."
+        else -> "Enter replacement questions and answers."
+    }
+
+    AppAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (setupMode) "Set backup security" else "Update backup security") },
+        title = {
+            BackupDialogTitle(
+                title = if (setupMode) "Set backup security" else "Update backup security",
+                icon = Icons.Default.Lock,
+                dark = dark
+            )
+        },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TabRow(selectedTabIndex = selectedTab) {
+                val popupPalette = appPopupPalette(dark)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(popupPalette.field)
+                        .border(1.dp, popupPalette.outline, CircleShape)
+                        .padding(3.dp)
+                ) {
                     listOf("Passkey", "Questions").forEachIndexed { index, label ->
-                        Tab(
-                            selected = selectedTab == index,
-                            enabled = !busy && (!setupMode || index == 0 || passkeyReady),
-                            onClick = { selectedTab = index },
-                            text = { Text(label) }
-                        )
+                        val selected = selectedTab == index
+                        val enabled = !busy && (!setupMode || index == 0 || passkeyReady)
+                        Box(
+                            Modifier.weight(1f)
+                                .clip(CircleShape)
+                                .background(if (selected) popupPalette.accent else Color.Transparent)
+                                .clickable(enabled = enabled) { selectedTab = index }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                color = if (selected) ThemeManager.palette(dark).onPrimary else popupPalette.accent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
+                BackupInfoBanner(helperText, dark)
 
                 if (selectedTab == 0 && setupMode) {
-                    Text("Set the passkey first. It must be 6–18 characters.")
-                    PasswordField("New passkey", passkey) {
+                    PasswordField(
+                        label = "New passkey",
+                        value = passkey,
+                        errorMessage = if (passkeyValidationAttempted && passkey.length !in 6..18) {
+                            "Use 6–18 characters."
+                        } else null
+                    ) {
                         passkey = it.take(18)
                         passkeyReady = false
                         error = null
                     }
-                    PasswordField("Confirm passkey", passkeyConfirmation) {
+                    PasswordField(
+                        label = "Confirm passkey",
+                        value = passkeyConfirmation,
+                        errorMessage = if (passkeyValidationAttempted &&
+                            passkey != passkeyConfirmation
+                        ) {
+                            "Passkeys do not match."
+                        } else null
+                    ) {
                         passkeyConfirmation = it.take(18)
                         passkeyReady = false
                         error = null
                     }
-                    TextButton(
-                        enabled = !busy,
-                        onClick = {
-                            when {
-                                passkey.length !in 6..18 -> error = "Use a passkey from 6 to 18 characters."
-                                passkey != passkeyConfirmation -> error = "The passkeys do not match."
-                                else -> {
-                                    passkeyReady = true
-                                    selectedTab = 1
-                                    error = null
-                                }
-                            }
-                        }
-                    ) { Text("Continue to questions") }
                 } else if (selectedTab == 0) {
-                    Text("Verify your current passkey, or choose recovery answers if you forgot it. New passkey fields appear after verification.")
                     if (!passkeyCredentialVerified) {
                         if (useRecoveryAnswers) {
                             currentPrompts.forEach { prompt ->
@@ -791,7 +1420,9 @@ private fun BackupSecurityDialog(
                                 }
                             ) { Text("Forgot passkey? Use recovery answers") }
                         }
-                        TextButton(
+                        Button(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            shape = CircleShape,
                             enabled = !busy,
                             onClick = {
                                 val current = currentPasskey.toCharArray()
@@ -847,7 +1478,9 @@ private fun BackupSecurityDialog(
                             passkeyConfirmation = it.take(18)
                             error = null
                         }
-                        TextButton(
+                        Button(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            shape = CircleShape,
                             enabled = !busy,
                             onClick = {
                                 when {
@@ -899,13 +1532,13 @@ private fun BackupSecurityDialog(
                         }
                     }
                 } else if (setupMode) {
-                    Text("Set two questions and answers. A third is optional; recovery accepts any two correct answers.")
                     drafts.take(if (includeThird) 3 else 2).forEachIndexed { index, draft ->
                         RecoveryQuestionFields(
                             number = index + 1,
                             prompt = draft.prompt,
                             answer = draft.answer,
                             confirmation = draft.confirmation,
+                            showErrors = questionValidationAttempted,
                             onPromptChange = { value -> updateDraft(index) { it.copy(prompt = value) } },
                             onAnswerChange = { value -> updateDraft(index) { it.copy(answer = value.take(128)) } },
                             onConfirmationChange = { value ->
@@ -918,54 +1551,20 @@ private fun BackupSecurityDialog(
                         onClick = { includeThird = !includeThird; error = null },
                         label = { Text(if (includeThird) "Remove third question" else "Add a third question") }
                     )
-                    Text(
+                    BackupInfoBanner(
                         "Answers must be at least 8 characters. Use private questions and answers that are difficult to guess.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        dark
                     )
-                    TextButton(
-                        enabled = !busy,
-                        onClick = {
-                            error = validateQuestionDrafts()
-                            if (error == null) {
-                                val questionSet = collectQuestions()
-                                val newPasskey = passkey.toCharArray()
-                                busy = true
-                                scope.launch {
-                                    var created: CreatedBackupKey? = null
-                                    try {
-                                        val createdKey = withContext(Dispatchers.IO) {
-                                            BackupCrypto.createKey(newPasskey, questionSet)
-                                        }
-                                        created = createdKey
-                                        withContext(Dispatchers.IO) {
-                                            persistCreatedSecurity(context, createdKey)
-                                        }
-                                        onComplete("Backup passkey and recovery questions are saved.")
-                                    } catch (failure: Exception) {
-                                        error = failure.message ?: "Could not save backup security."
-                                    } finally {
-                                        created?.masterKey?.fill(0)
-                                        questionSet.forEach { it.answer.fill('\u0000') }
-                                        newPasskey.fill('\u0000')
-                                        busy = false
-                                    }
-                                }
-                            }
-                        }
-                    ) {
-                        if (busy) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                        else Text("Save passkey and questions")
-                    }
                 } else if (!currentAnswersVerified) {
-                    Text("Enter the current answers. Fill in all displayed questions; at least two must be correct.")
                     currentPrompts.forEach { prompt ->
                         PasswordField(prompt.prompt, currentAnswers[prompt.index].orEmpty()) { value ->
                             currentAnswers = currentAnswers + (prompt.index to value.take(128))
                             error = null
                         }
                     }
-                    TextButton(
+                    Button(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                        shape = CircleShape,
                         enabled = !busy,
                         onClick = {
                             val entered = currentAnswers.filterValues { it.isNotBlank() }
@@ -1007,13 +1606,13 @@ private fun BackupSecurityDialog(
                         else Text("Verify current answers")
                     }
                 } else {
-                    Text("Enter the replacement questions and answers.")
                     drafts.take(if (includeThird) 3 else 2).forEachIndexed { index, draft ->
                         RecoveryQuestionFields(
                             number = index + 1,
                             prompt = draft.prompt,
                             answer = draft.answer,
                             confirmation = draft.confirmation,
+                            showErrors = questionValidationAttempted,
                             onPromptChange = { value -> updateDraft(index) { it.copy(prompt = value) } },
                             onAnswerChange = { value -> updateDraft(index) { it.copy(answer = value.take(128)) } },
                             onConfirmationChange = { value ->
@@ -1026,10 +1625,13 @@ private fun BackupSecurityDialog(
                         onClick = { includeThird = !includeThird; error = null },
                         label = { Text(if (includeThird) "Remove third question" else "Add a third question") }
                     )
-                    TextButton(
+                    Button(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                        shape = CircleShape,
                         enabled = !busy,
                         onClick = {
-                            error = validateQuestionDrafts()
+                            questionValidationAttempted = true
+                            error = validateQuestionDrafts()?.let { "Fix the highlighted recovery fields." }
                             if (error == null) {
                                 val questionSet = collectQuestions()
                                 busy = true
@@ -1068,9 +1670,38 @@ private fun BackupSecurityDialog(
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            if (setupMode && selectedTab == 0) {
+                Button(
+                    enabled = !busy,
+                    onClick = ::continueToQuestions,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = appPopupPalette(dark).accent,
+                        contentColor = ThemeManager.palette(dark).onPrimary
+                    )
+                ) { Text("Continue to questions") }
+            } else if (setupMode && selectedTab == 1) {
+                Button(
+                    enabled = !busy,
+                    onClick = ::saveSetupQuestions,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = appPopupPalette(dark).accent,
+                        contentColor = ThemeManager.palette(dark).onPrimary
+                    )
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text("Save")
+                }
+            }
+        },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") }
+            OutlinedButton(
+                enabled = !busy,
+                onClick = onDismiss,
+                shape = CircleShape
+            ) { Text("Cancel") }
         }
     )
 }
@@ -1081,20 +1712,42 @@ private fun RecoveryQuestionFields(
     prompt: String,
     answer: String,
     confirmation: String,
+    showErrors: Boolean = false,
     onPromptChange: (String) -> Unit,
     onAnswerChange: (String) -> Unit,
     onConfirmationChange: (String) -> Unit
 ) {
     Text("Recovery question $number", style = MaterialTheme.typography.titleSmall)
+    val promptError = showErrors && prompt.isBlank()
+    val answerError = showErrors && answer.length !in 8..128
+    val confirmationError = showErrors && (
+        confirmation.isEmpty() || confirmation != answer
+    )
     OutlinedTextField(
         value = prompt,
         onValueChange = onPromptChange,
         label = { Text("Your question") },
+        isError = promptError,
+        supportingText = if (promptError) {
+            { Text("Enter a recovery question.") }
+        } else null,
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
-    PasswordField("Answer (8–128 characters)", answer, onAnswerChange)
-    PasswordField("Confirm answer", confirmation, onConfirmationChange)
+    PasswordField(
+        label = "Answer (8–128 characters)",
+        value = answer,
+        errorMessage = if (answerError) "Answer must be 8–128 characters." else null,
+        onValueChange = onAnswerChange
+    )
+    PasswordField(
+        label = "Confirm answer",
+        value = confirmation,
+        errorMessage = if (confirmationError) {
+            if (confirmation.isEmpty()) "Confirm this recovery answer." else "Answers do not match."
+        } else null,
+        onValueChange = onConfirmationChange
+    )
 }
 
 private fun persistCreatedSecurity(context: Context, created: CreatedBackupKey) {
@@ -1163,7 +1816,7 @@ private fun BackupPassphraseDialog(
     onSubmit: (CharArray) -> Unit
 ) {
     var passphrase by remember { mutableStateOf("") }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Enter backup passkey") },
         text = {
@@ -1209,7 +1862,7 @@ private fun RecoveryAnswersDialog(
 ) {
     var answers by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var validationError by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Recover with security answers") },
         text = {
@@ -1266,7 +1919,7 @@ private fun SetRestoredPasskeyDialog(
     var passkey by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Set a new passkey") },
         text = {
@@ -1312,19 +1965,20 @@ private fun formatBackupTime(timestamp: Long): String {
         .format(Instant.ofEpochMilli(timestamp))
 }
 
-private fun formatScheduleTime(context: Context, hour: Int, minute: Int): String {
-    val pattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
-    return DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
-        .format(LocalTime.of(hour, minute))
-}
-
 @Composable
-private fun PasswordField(label: String, value: String, onValueChange: (String) -> Unit) {
+private fun PasswordField(
+    label: String,
+    value: String,
+    errorMessage: String? = null,
+    onValueChange: (String) -> Unit
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         visualTransformation = PasswordVisualTransformation(),
+        isError = errorMessage != null,
+        supportingText = errorMessage?.let { message -> { Text(message) } },
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )

@@ -136,7 +136,7 @@ object BackupRestoreRepository {
                 unscheduled++
             }
         }
-        BackupStateStore.setBackupEnabled(context, true)
+        BackupStateStore.setBackupEnabled(context, BackupStateStore.backupReady(context))
         BackupStateStore.setStatus(context, "SUCCESS")
         return RestoreResult(prepared.payload.reminders.size, unscheduled)
     }
