@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.offline.reminder.data.ReminderEntity
+import com.offline.reminder.common.ReminderPendingIntentIds
 
 object ReminderScheduler {
     fun ensureExactAlarmPermission(context: Context): Boolean {
@@ -28,11 +29,20 @@ object ReminderScheduler {
             !RecurrenceEngine.isWithinRepeatEnd(reminder, reminder.scheduledAt)) return false
 
         val intent = Intent(context, ReminderReceiver::class.java).apply {
+            action = "com.offline.reminder.action.REMINDER_ALARM"
+            data = android.net.Uri.parse("mytick://reminder/$reminder.id")
             putExtra("reminder_id", reminder.id)
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pending = PendingIntent.getBroadcast(context, reminder.id.toInt(), intent, flags)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            ReminderPendingIntentIds.alarmRequestCode(reminder.id),
+            intent,
+            flags
+        )
         val showIntent = Intent(context, AlarmActivity::class.java).apply {
+            action = "com.offline.reminder.action.OPEN_ALARM"
+            data = android.net.Uri.parse("mytick://alarm/$reminder.id")
             putExtra("reminder_id", reminder.id)
             putExtra("title", reminder.title)
             putExtra("description", reminder.description)
@@ -49,7 +59,12 @@ object ReminderScheduler {
                 .getInt("snooze_limit", 5).let { if (it < 1) 5 else it })
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val showPending = PendingIntent.getActivity(context, reminder.id.toInt() + 700000, showIntent, flags)
+        val showPending = PendingIntent.getActivity(
+            context,
+            ReminderPendingIntentIds.alarmActivityRequestCode(reminder.id),
+            showIntent,
+            flags
+        )
 
         return try {
             alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(trigger, showPending), pending)
@@ -60,9 +75,51 @@ object ReminderScheduler {
     }
 
     fun cancel(context: Context, reminderId: Long) {
-        val intent = Intent(context, ReminderReceiver::class.java)
-        val pending = PendingIntent.getBroadcast(context, reminderId.toInt(), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        context.getSystemService(AlarmManager::class.java).cancel(pending)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val currentIntent = Intent(context, ReminderReceiver::class.java).apply {
+            action = "com.offline.reminder.action.REMINDER_ALARM"
+            data = android.net.Uri.parse("mytick://reminder/$reminderId")
+            putExtra("reminder_id", reminderId)
+        }
+        val currentPending = PendingIntent.getBroadcast(
+            context,
+            ReminderPendingIntentIds.alarmRequestCode(reminderId),
+            currentIntent,
+            flags
+        )
+        context.getSystemService(AlarmManager::class.java).cancel(currentPending)
+
+        val currentActivityIntent = Intent(context, AlarmActivity::class.java).apply {
+            action = "com.offline.reminder.action.OPEN_ALARM"
+            data = android.net.Uri.parse("mytick://alarm/$reminderId")
+            putExtra("reminder_id", reminderId)
+        }
+        val currentActivityPending = PendingIntent.getActivity(
+            context,
+            ReminderPendingIntentIds.alarmActivityRequestCode(reminderId),
+            currentActivityIntent,
+            flags
+        )
+        context.getSystemService(AlarmManager::class.java).cancel(currentActivityPending)
+
+        val legacyIntent = Intent(context, ReminderReceiver::class.java).apply {
+            putExtra("reminder_id", reminderId)
+        }
+        val legacyPending = PendingIntent.getBroadcast(
+            context,
+            ReminderPendingIntentIds.legacyRequestCode(reminderId),
+            legacyIntent,
+            flags
+        )
+        context.getSystemService(AlarmManager::class.java).cancel(legacyPending)
+
+        val legacyActivityIntent = Intent(context, AlarmActivity::class.java)
+        val legacyActivityPending = PendingIntent.getActivity(
+            context,
+            ReminderPendingIntentIds.legacyAlarmActivityRequestCode(reminderId),
+            legacyActivityIntent,
+            flags
+        )
+        context.getSystemService(AlarmManager::class.java).cancel(legacyActivityPending)
     }
 }

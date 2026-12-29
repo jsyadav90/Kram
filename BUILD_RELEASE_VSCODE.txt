@@ -1,0 +1,68 @@
+MyTick - Install or Build in VS Code
+====================================
+
+The ZIP includes MyTick-release.apk, a signed arm64-v8a production APK.
+
+1. Extract the ZIP and open the extracted MyTick folder in VS Code.
+   Open Terminal > New Terminal. Run commands from this project root,
+   where gradlew.bat and the .bat helper files are located.
+
+2. Install JDK 17 and the Android SDK if they are not already installed.
+   Connect one Android phone with USB debugging enabled and authorize the
+   computer when prompted. Check Java with:
+
+       java -version
+
+3. To install the included production APK, run this one command:
+
+       .\Install-MyTick-Release.bat
+
+   This installs and opens the included production app on the connected phone.
+
+4. To build the source as a debug app and install it, run:
+
+       .\Build-And-Install.bat
+
+   It builds the arm64-v8a debug APK. If no phone is connected, it still
+   builds the APK and prints its output path. Debug and production builds
+   install as separate apps.
+
+5. To build a new production release from source, configure signing first.
+   The ZIP intentionally does not contain a private signing keystore or
+   passwords. For a new signing key, run:
+
+       keytool -genkeypair -v -keystore .\app\release.keystore -alias mytick-release -keyalg RSA -keysize 2048 -validity 10000
+
+   Add these entries to local.properties and replace the password
+   placeholders with the values you chose:
+
+       RELEASE_STORE_FILE=app/release.keystore
+       RELEASE_STORE_PASSWORD=YOUR_STORE_PASSWORD
+       RELEASE_KEY_ALIAS=mytick-release
+       RELEASE_KEY_PASSWORD=YOUR_KEY_PASSWORD
+
+   If local.properties does not exist, create it with the Android SDK path.
+   This example uses the standard Windows SDK location:
+
+       $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+       $escapedSdk = $sdk.Replace('\', '\\').Replace(':', '\:')
+       "sdk.dir=$escapedSdk" | Set-Content -Encoding ASCII .\local.properties
+
+   If the SDK is installed elsewhere, change $sdk to its location.
+
+   Keep the signing keystore and passwords backed up securely. Do not share
+   them or commit them to source control. To update the included production
+   app, you must use its original signing keystore; a new key cannot update
+   an APK signed with a different key. That original keystore is not in this
+   ZIP.
+
+   Then run:
+
+       .\gradlew.bat :app:assembleRelease
+
+   The APK is written to:
+
+       .\app\build\outputs\apk\release\app-arm64-v8a-release.apk
+
+The ZIP excludes test sources, generated build/cache files, and local
+signing secrets. The Android SDK and JDK must be installed separately.

@@ -17,13 +17,8 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -62,11 +57,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.nativeCanvas
@@ -108,6 +101,11 @@ import com.offline.reminder.security.AppLockSettingsPage
 import com.offline.reminder.security.AppLockSettingsPasswordDialog
 import com.offline.reminder.security.AppLockSession
 import com.offline.reminder.security.AppLockUnlockScreen
+import com.offline.reminder.common.ReminderEntityDraft
+import com.offline.reminder.common.ReminderEntityFactory
+import com.offline.reminder.common.ReminderValidationInput
+import com.offline.reminder.common.ReminderValidator
+import com.offline.reminder.voice.OfflineSpeechDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -276,6 +274,19 @@ class ReminderViewModel(context: Context) : ViewModel() {
     val reminders = repository.observeAll()
     val searchQuery = MutableStateFlow("")
 
+    fun saveConfirmed(reminder: ReminderEntity, context: Context) = viewModelScope.launch {
+        val exactAllowed = ReminderScheduler.ensureExactAlarmPermission(context)
+        repository.save(reminder)
+        if (exactAllowed) ReminderScheduler.schedule(context, reminder)
+    }
+
+    fun updateConfirmed(reminder: ReminderEntity, context: Context) = viewModelScope.launch {
+        val exactAllowed = ReminderScheduler.ensureExactAlarmPermission(context)
+        ReminderScheduler.cancel(context, reminder.id)
+        repository.update(reminder)
+        if (exactAllowed) ReminderScheduler.schedule(context, reminder)
+    }
+
     fun save(reminder: ReminderEntity, context: Context) = viewModelScope.launch {
         val exactAllowed = ReminderScheduler.ensureExactAlarmPermission(context)
         repository.save(reminder)
@@ -436,6 +447,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
     var editorDate by remember { mutableStateOf<LocalDate?>(null) }
     var detailsTarget by remember { mutableStateOf<ReminderOpenRequest?>(null) }
     var settingsCategory by remember { mutableStateOf<String?>(null) }
+    var showOfflineSpeech by remember { mutableStateOf(false) }
     val settingsPreferences = remember {
         context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
     }
@@ -552,6 +564,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
                 "AddReminder" -> Unit
                 "Home" -> HomeTopBar(
                     onToggleTheme = ::toggleDarkMode,
+                    onVoice = { showOfflineSpeech = true },
                     query = homeSearchQuery,
                     onQueryChange = { homeSearchQuery = it }
                 )
@@ -666,7 +679,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
                         onToggleTheme = ::toggleDarkMode
                     )
                     "AddReminder" -> AddEditReminderDialog(reminder = editReminder, initialDate = editorDate, existingReminders = reminderList, onDismiss = { closeEditor() }, onSave = { saved ->
-                        if (editReminder == null) viewModel.save(saved, context) else viewModel.update(saved, context)
+                        if (editReminder == null) viewModel.saveConfirmed(saved, context) else viewModel.updateConfirmed(saved, context)
                         closeEditor()
                     })
                 }
@@ -687,7 +700,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
     }) }
 
     reactivateTarget?.let { target -> AddEditReminderDialog(reminder = target, existingReminders = reminderList, onDismiss = { reactivateTarget = null }, onSave = { updated ->
-        viewModel.update(updated.copy(completed = false, completedAt = null, active = true, snoozedUntil = null, snoozeCount = 0), context)
+        viewModel.updateConfirmed(updated.copy(completed = false, completedAt = null, active = true, snoozedUntil = null, snoozeCount = 0), context)
         reactivateTarget = null
     }) }
 
@@ -701,11 +714,16 @@ fun AppContent(vm: ReminderViewModel? = null) {
         )
     }
 
+    if (showOfflineSpeech) {
+        OfflineSpeechDialog(onDismiss = { showOfflineSpeech = false })
+    }
+
 }
 
 @Composable
 private fun HomeTopBar(
     onToggleTheme: () -> Unit,
+    onVoice: () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit
 ) {
@@ -716,6 +734,7 @@ private fun HomeTopBar(
     ) {
         MyTickBrandHeader(
             onToggleTheme = onToggleTheme,
+            onVoice = onVoice,
             title = stringResource(R.string.app_name),
             subtitle = "Your smart reminder app"
         )
@@ -726,6 +745,7 @@ private fun HomeTopBar(
 @Composable
 private fun MyTickBrandHeader(
     onToggleTheme: () -> Unit,
+    onVoice: (() -> Unit)? = null,
     title: String = "MyTick",
     subtitle: String? = "Your smart reminder app",
     leadingIcon: ImageVector = Icons.Default.CalendarMonth
@@ -760,6 +780,24 @@ private fun MyTickBrandHeader(
                 )
             }
         }
+        onVoice?.let { voiceAction ->
+            IconButton(
+                onClick = voiceAction,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(palette.primaryContainer)
+                    .semantics { contentDescription = "Start offline voice recognition" }
+            ) {
+                Icon(
+                    Icons.Default.Mic,
+                    contentDescription = "Start offline voice recognition",
+                    tint = palette.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+        }
         IconButton(
             onClick = onToggleTheme,
             modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.primary)
@@ -788,11 +826,10 @@ private fun AppBottomBar(
     val palette = ThemeManager.palette()
     Surface(
         modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = 6.dp)
             .padding(top = 4.dp)
             .navigationBarsPadding(),
         color = palette.surface,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
         shadowElevation = 5.dp,
         border = BorderStroke(1.dp, palette.divider)
     ) {
@@ -981,8 +1018,7 @@ fun HomeScreen(
     val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
     val selectedWeekStart = DayOfWeek.of(AppPreferencesState.startOfWeek.intValue)
     val weekEnd = homeWeekEndDate(today, selectedWeekStart)
-    val background = ThemeManager.palette().background
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp)) {
         if (filteredReminders.isEmpty()) {
             item(key = "home-empty") {
                 EmptyState(
@@ -998,8 +1034,7 @@ fun HomeScreen(
                     "Completed",
                     filteredReminders,
                     now,
-                    onEdit,
-                    background
+                    onEdit
                 )
             }
         } else {
@@ -1034,27 +1069,27 @@ fun HomeScreen(
 
             if (overdue.isNotEmpty()) {
                 item(key = "home-overdue") {
-                    HomeReminderSection("Overdue", overdue, now, onEdit, background)
+                    HomeReminderSection("Overdue", overdue, now, onEdit)
                 }
             }
             if (ringing.isNotEmpty()) {
                 item(key = "home-ringing") {
-                    HomeReminderSection("Ringing", ringing, now, onEdit, background)
+                    HomeReminderSection("Ringing", ringing, now, onEdit)
                 }
             }
             if (snoozed.isNotEmpty()) {
                 item(key = "home-snoozed") {
-                    HomeReminderSection("Snoozed", snoozed, now, onEdit, background)
+                    HomeReminderSection("Snoozed", snoozed, now, onEdit)
                 }
             }
             if (missed.isNotEmpty()) {
                 item(key = "home-missed") {
-                    HomeReminderSection("Missed", missed, now, onEdit, background)
+                    HomeReminderSection("Missed", missed, now, onEdit)
                 }
             }
             if (paused.isNotEmpty()) {
                 item(key = "home-paused") {
-                    HomeReminderSection("Paused", paused, now, onEdit, background)
+                    HomeReminderSection("Paused", paused, now, onEdit)
                 }
             }
             if (todayReminders.isNotEmpty() || (!hasSearchQuery && (selectedFilter == "All" || selectedFilter == "Today"))) {
@@ -1064,7 +1099,6 @@ fun HomeScreen(
                         todayReminders,
                         now,
                         onEdit,
-                        background,
                         emptyMessage = "No upcoming reminders today"
                     )
                 }
@@ -1076,7 +1110,6 @@ fun HomeScreen(
                         thisWeek,
                         now,
                         onEdit,
-                        background,
                         emptyMessage = "No reminders this week"
                     )
                 }
@@ -1087,19 +1120,18 @@ fun HomeScreen(
                         month.format(DateTimeFormatter.ofPattern("MMMM, yyyy", Locale.getDefault())),
                         monthReminders,
                         now,
-                        onEdit,
-                        background
+                        onEdit
                     )
                 }
             }
             if (afterThisMonth.isNotEmpty()) {
                 item(key = "home-all") {
-                    HomeReminderSection("All", afterThisMonth, now, onEdit, background)
+                    HomeReminderSection("All", afterThisMonth, now, onEdit)
                 }
             }
             if (remaining.isNotEmpty()) {
                 item(key = "home-other") {
-                    HomeReminderSection("Other Reminders", remaining, now, onEdit, background)
+                    HomeReminderSection("Other Reminders", remaining, now, onEdit)
                 }
             }
         }
@@ -1112,42 +1144,56 @@ private fun HomeReminderSection(
     reminders: List<ReminderEntity>,
     nowMillis: Long,
     onClick: (ReminderEntity) -> Unit,
-    background: Color,
     emptyMessage: String? = null
 ) {
     val isOverdue = title == "Overdue"
     val theme = ThemeManager.palette()
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Text(
-            title,
-            Modifier.padding(bottom = 8.dp),
-            style = MaterialTheme.typography.titleMedium,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isOverdue) ThemeManager.palette().error else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = theme.card
+        Row(
+            Modifier.fillMaxWidth()
+                .background(if (isOverdue) theme.errorContainer else theme.primaryContainer)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (reminders.isEmpty()) {
-                EmptyState(emptyMessage ?: "No reminders")
-            } else {
-                Column {
-                    reminders.forEachIndexed { index, reminder ->
-                        HomeReminderRow(
-                            reminder = reminder,
-                            nowMillis = nowMillis,
-                            rowBackground = if (index % 2 == 0) theme.card else theme.surfaceVariant
-                        ) { onClick(reminder) }
-                        if (index < reminders.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                color = background
-                            )
-                        }
-                    }
+            Icon(
+                Icons.Default.CalendarToday,
+                contentDescription = null,
+                tint = if (isOverdue) theme.error else theme.onPrimaryContainer,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isOverdue) theme.error else theme.onPrimaryContainer
+            )
+            Surface(
+                shape = androidx.compose.foundation.shape.CircleShape,
+                color = theme.surface
+            ) {
+                Text(
+                    "${reminders.size} ${if (reminders.size == 1) "Reminder" else "Reminders"}",
+                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = theme.primary
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (reminders.isEmpty()) {
+            EmptyState(emptyMessage ?: "No reminders")
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                reminders.forEach { reminder ->
+                    HomeReminderRow(
+                        reminder = reminder,
+                        nowMillis = nowMillis,
+                        rowBackground = theme.surface
+                    ) { onClick(reminder) }
                 }
             }
         }
@@ -1162,23 +1208,36 @@ private fun HomeReminderRow(
     rowBackground: Color,
     onLongClick: () -> Unit
 ) {
-    Column(
-        Modifier.fillMaxWidth()
-            .background(rowBackground)
+    val status = reminderVisualStatus(reminder, nowMillis)
+    val statusColors = reminderStatusPalette(status)
+    Card(
+        modifier = Modifier.fillMaxWidth()
             .combinedClickable(
                 onClick = {},
                 onLongClick = onLongClick
             ),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        shape = androidx.compose.ui.graphics.RectangleShape,
+        colors = CardDefaults.cardColors(containerColor = rowBackground),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        ReminderCardContent(
-            reminder = reminder,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            descriptionMaxLines = 2,
-            showRepeat = true,
-            nowMillis = nowMillis,
-            countdownLabel = homeCountdownLabel(reminder, nowMillis)
-        )
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.width(4.dp).fillMaxHeight()
+                    .background(statusColors.accent, RoundedCornerShape(2.dp))
+            )
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                ReminderCardContent(
+                    reminder = reminder,
+                    descriptionMaxLines = 2,
+                    showRepeat = true,
+                    nowMillis = nowMillis,
+                    countdownLabel = homeCountdownLabel(reminder, nowMillis)
+                )
+            }
+        }
     }
 }
 
@@ -1354,28 +1413,6 @@ private fun reminderStateStatuses(reminder: ReminderEntity, now: Long): List<Rem
     }
 }
 
-private fun reminderStartsSoon(reminder: ReminderEntity, now: Long, occurrenceMillis: Long): Boolean {
-    if (!reminder.active || reminder.completed) return false
-    val triggerAt = reminder.snoozedUntil?.takeIf { it > now } ?: occurrenceMillis
-    return triggerAt in (now + 1)..(now + 15 * 60 * 1000L)
-}
-
-@Composable
-private fun upcomingReminderScale(shouldPulse: Boolean): Float {
-    if (!shouldPulse) return 1f
-    val transition = rememberInfiniteTransition(label = "upcoming-reminder-focus")
-    val scale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.012f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "upcoming-reminder-scale"
-    )
-    return scale
-}
-
 @Composable
 private fun reminderStatusPalette(status: ReminderVisualStatus): ReminderStatusPalette {
     val dark = AppPreferencesState.darkMode.value
@@ -1444,17 +1481,6 @@ private fun ReminderStatusBadge(status: ReminderVisualStatus, palette: ReminderS
 }
 
 @Composable
-private fun reminderCardBackground(completed: Boolean, startsSoon: Boolean): Color = when {
-    completed -> ThemeManager.palette().surfaceVariant
-    startsSoon -> lerp(
-        ThemeManager.palette().card,
-        MaterialTheme.colorScheme.primaryContainer,
-        if (AppPreferencesState.darkMode.value) 0.3f else 0.48f
-    )
-    else -> ThemeManager.palette().card
-}
-
-@Composable
 private fun PriorityBadge(priority: String) {
     val color = priorityColor(priority)
     Surface(
@@ -1481,22 +1507,22 @@ fun ReminderRow(
     occurrenceMillis: Long = reminder.scheduledAt
 ) {
     val status = reminderVisualStatus(reminder, nowMillis)
-    val palette = reminderStatusPalette(status)
-    val startsSoon = reminderStartsSoon(reminder, nowMillis, occurrenceMillis)
-    val targetBackground = reminderCardBackground(reminder.completed, startsSoon)
-    val cardBackground by animateColorAsState(targetBackground, tween(600), label = "reminder-card-background")
-    val focusScale = upcomingReminderScale(startsSoon)
-    ElevatedCard(
+    val statusPalette = reminderStatusPalette(status)
+    val theme = ThemeManager.palette()
+    Card(
         onClick = { onEdit(reminder) },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).scale(focusScale),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = cardBackground
-        )
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = androidx.compose.ui.graphics.RectangleShape,
+        colors = CardDefaults.cardColors(containerColor = theme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).alpha(if (reminder.completed) 0.62f else 1f)) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                .alpha(if (reminder.completed) 0.62f else 1f)
+        ) {
             Box(
                 Modifier.width(4.dp).fillMaxHeight()
-                    .background(palette.accent, RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
+                    .background(statusPalette.accent, RoundedCornerShape(2.dp))
             )
             Column(Modifier.weight(1f).padding(14.dp)) {
                 ReminderCardContent(
@@ -2071,90 +2097,96 @@ fun CalendarScreen(reminders: List<ReminderEntity>, onEdit: (ReminderEntity, Lon
                     .thenBy { it.first.id }
             )
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = { changeMonth(month.minusMonths(1)) },
-                modifier = Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
-            ) { Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month") }
-            MonthYearPickerButton(
-                month = month,
-                onMonthChange = ::changeMonth,
-                modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
-            )
-            IconButton(
-                onClick = { changeMonth(month.plusMonths(1)) },
-                modifier = Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
-            ) { Icon(Icons.Default.ChevronRight, contentDescription = "Next month") }
-        }
-        val first = month.atDay(1)
-        val weekStart = AppPreferencesState.startOfWeek.intValue
-        val startOffset = (first.dayOfWeek.value - weekStart + 7) % 7
-        val days = month.lengthOfMonth()
-        val weekRows = (startOffset + days + 6) / 7
-        Spacer(Modifier.height(14.dp))
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-        ) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 2.dp)) {
-                repeat(7) { index ->
-                    val day = DayOfWeek.of((weekStart - 1 + index) % 7 + 1)
-                    Text(
-                        day.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { changeMonth(month.minusMonths(1)) },
+                    modifier = Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                ) { Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month") }
+                MonthYearPickerButton(
+                    month = month,
+                    onMonthChange = ::changeMonth,
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                )
+                IconButton(
+                    onClick = { changeMonth(month.plusMonths(1)) },
+                    modifier = Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                ) { Icon(Icons.Default.ChevronRight, contentDescription = "Next month") }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        for (row in 0 until weekRows) {
-            Row(Modifier.fillMaxWidth()) {
-                for (col in 0 until 7) {
-                    val index = row * 7 + col - startOffset + 1
-                    if (index in 1..days) {
-                        val date = month.atDay(index)
-                        val count = occurrenceCounts[date] ?: 0
-                        val isSelected = selectedDate == date
-                        TextButton(
-                            onClick = { selectedDate = date },
-                            modifier = Modifier.weight(1f).aspectRatio(1f).padding(2.dp).semantics {
-                                val reminderLabel = if (count == 1) "reminder" else "reminders"
-                                contentDescription = "${date.format(DateTimeFormatter.ofPattern(AppPreferencesState.datePattern.value))}, $count $reminderLabel"
-                            },
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            border = if (date == LocalDate.now(zone) && !isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
-                            contentPadding = PaddingValues(2.dp),
-                            colors = ButtonDefaults.textButtonColors(
-                                containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Text(index.toString(), fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium)
-                                if (count > 0) {
-                                    Text(
-                                        count.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Spacer(Modifier.weight(1f).aspectRatio(1f).padding(2.dp))
+            val first = month.atDay(1)
+            val weekStart = AppPreferencesState.startOfWeek.intValue
+            val startOffset = (first.dayOfWeek.value - weekStart + 7) % 7
+            val days = month.lengthOfMonth()
+            val weekRows = (startOffset + days + 6) / 7
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 2.dp)) {
+                    repeat(7) { index ->
+                        val day = DayOfWeek.of((weekStart - 1 + index) % 7 + 1)
+                        Text(
+                            day.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            for (row in 0 until weekRows) {
+                Row(Modifier.fillMaxWidth()) {
+                    for (col in 0 until 7) {
+                        val index = row * 7 + col - startOffset + 1
+                        if (index in 1..days) {
+                            val date = month.atDay(index)
+                            val count = occurrenceCounts[date] ?: 0
+                            val isSelected = selectedDate == date
+                            TextButton(
+                                onClick = { selectedDate = date },
+                                modifier = Modifier.weight(1f).aspectRatio(1f).padding(2.dp).semantics {
+                                    val reminderLabel = if (count == 1) "reminder" else "reminders"
+                                    contentDescription = "${date.format(DateTimeFormatter.ofPattern(AppPreferencesState.datePattern.value))}, $count $reminderLabel"
+                                },
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                border = if (date == LocalDate.now(zone) && !isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
+                                contentPadding = PaddingValues(2.dp),
+                                colors = ButtonDefaults.textButtonColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                )
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Text(index.toString(), fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium)
+                                    if (count > 0) {
+                                        Text(
+                                            count.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f).aspectRatio(1f).padding(2.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp)); Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(selectedDate.format(DateTimeFormatter.ofPattern(AppPreferencesState.datePattern.value)), style = MaterialTheme.typography.titleMedium); Spacer(Modifier.weight(1f)); TextButton(onClick = { onAdd(selectedDate) }) { Text("Add") } }
         }
-        Spacer(Modifier.height(12.dp)); Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(selectedDate.format(DateTimeFormatter.ofPattern(AppPreferencesState.datePattern.value)), style = MaterialTheme.typography.titleMedium); Spacer(Modifier.weight(1f)); TextButton(onClick = { onAdd(selectedDate) }) { Text("Add") } }
-        if (selectedOccurrences.isEmpty()) EmptyState("No reminders for this date") else LazyColumn {
+        if (selectedOccurrences.isEmpty()) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                EmptyState("No reminders for this date")
+            }
+        } else LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             items(selectedOccurrences, key = { "${it.first.id}:${it.second}" }) { entry ->
                 val reminder = entry.first
                 val occurrence = entry.second
@@ -3932,14 +3964,7 @@ private fun GeneralSettingsScreen(
                         .heightIn(min = 52.dp)
                         .shadow(5.dp, androidx.compose.foundation.shape.CircleShape)
                         .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    ThemeManager.palette(dark).actionGradientStart,
-                                    ThemeManager.palette(dark).actionGradientEnd
-                                )
-                            )
-                        )
+                        .background(ThemeManager.palette(dark).primary)
                         .clickable(onClick = onAddShortcut)
                         .semantics { contentDescription = "+ Add + Reminder to Home screen" }
                         .padding(horizontal = 16.dp),
@@ -5389,66 +5414,73 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                 ) { Text("Cancel") }
                 Button(onClick = {
-        if (title.isBlank()) { titleError = true } else {
-            val usesInterval = recurrence == "CUSTOM"
             val parsedInterval = intervalInput.toIntOrNull()?.takeIf { it in 1..365 }
-            if (usesInterval && parsedInterval == null) {
-                showAdditionalOptions = true
-                intervalError = true
-                return@Button
-            }
             val savedInterval = if (recurrence == "DAILY") 1 else parsedInterval ?: interval
             val millis = dateTime.toInstant().toEpochMilli()
-            if (!isFutureSchedule(millis)) {
-                timeError = true
-                return@Button
-            }
             val dueMillis = dueDateTime?.toInstant()?.toEpochMilli()
-            if (dueMillis != null && dueMillis < millis) {
-                dueError = true
-                return@Button
-            }
-            if ((recurrence == "WEEKLY" || (recurrence == "CUSTOM" && customRepeatUnit == "WEEKS")) && selectedWeekdays.isEmpty()) {
-                showAdditionalOptions = true
-                weekdayError = true
-                return@Button
-            }
-            val repeatEndDate = repeatUntil?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-            if (repeatEndDate != null && repeatEndDate.isBefore(dateTime.toLocalDate())) {
-                showAdditionalOptions = true
-                repeatEndError = true
-                return@Button
-            }
-            val duplicateExists = existingReminders.any { existing ->
-                existing.id != reminder?.id && existing.active && !existing.completed &&
-                    existing.title.equals(title.trim(), ignoreCase = true) &&
-                    Math.floorDiv(existing.scheduledAt, 60_000L) == Math.floorDiv(millis, 60_000L)
-            }
-            if (duplicateExists) {
-                duplicateError = true
-                return@Button
-            }
-            val id = reminder?.id ?: (System.currentTimeMillis() * 1000 + (0..999).random())
-            val nowMillis = System.currentTimeMillis()
             val storedRecurrence = if (recurrence == "CUSTOM") "CUSTOM_$customRepeatUnit" else recurrence
             val storedWeekdays = DayOfWeek.values().filter { it.name in selectedWeekdays }.joinToString(",") { it.name }
+            val validation = ReminderValidator.validate(
+                ReminderValidationInput(
+                    title = title,
+                    description = description,
+                    scheduledAt = dateTime,
+                    dueAt = dueDateTime,
+                    recurrenceType = recurrence,
+                    customRepeatUnit = customRepeatUnit,
+                    intervalText = intervalInput,
+                    selectedWeekdays = selectedWeekdays,
+                    repeatUntil = repeatUntil,
+                    existingReminders = existingReminders,
+                    existingReminderId = reminder?.id
+                )
+            )
+            titleError = validation.titleError
+            intervalError = validation.intervalError
+            timeError = validation.timeError
+            dueError = validation.dueError
+            weekdayError = validation.weekdayError
+            repeatEndError = validation.repeatEndError
+            duplicateError = validation.duplicateError
+            if (validation.intervalError || validation.weekdayError || validation.repeatEndError) {
+                showAdditionalOptions = true
+            }
+            if (!validation.isValid) {
+                return@Button
+            }
+            val nowMillis = System.currentTimeMillis()
             val storedMonthlyDaySet = recurrence == "MONTHLY" || (recurrence == "CUSTOM" && customRepeatUnit == "MONTHS")
             val storedYearlyDateSet = recurrence == "YEARLY" || (recurrence == "CUSTOM" && customRepeatUnit == "YEARS")
-            val skippedDates = reminder?.takeIf {
-                it.scheduledAt == millis &&
-                    it.timezone == ZoneId.systemDefault().id &&
-                    it.recurrenceType == storedRecurrence &&
-                    it.interval == savedInterval &&
-                    it.weekdays == storedWeekdays &&
-                    it.monthlyDay == monthlyDay.coerceIn(1, 31) &&
-                    it.monthlyDaySet == storedMonthlyDaySet &&
-                    it.yearlyMonth == yearlyMonth.coerceIn(1, 12) &&
-                    it.yearlyDay == yearlyDay.coerceIn(1, 31) &&
-                    it.yearlyDateSet == storedYearlyDateSet &&
-                    it.repeatUntil == repeatUntil
-            }?.skippedOccurrenceDates.orEmpty()
-            onSave(ReminderEntity(id = id, title = title.trim(), description = description.trim(), scheduledAt = millis, timezone = ZoneId.systemDefault().id, dueAt = dueMillis, alarmType = alarmType, notificationEnabled = alarmType != "NONE" && prefs.getBoolean("notifications_enabled", true), soundEnabled = sound, vibrationEnabled = vibration, ringtoneUri = ringtoneUri, priority = priority, recurrenceType = storedRecurrence, interval = savedInterval, weekdays = storedWeekdays, skippedOccurrenceDates = skippedDates, monthlyDay = monthlyDay.coerceIn(1, 31), monthlyDaySet = storedMonthlyDaySet, yearlyMonth = yearlyMonth.coerceIn(1, 12), yearlyDay = yearlyDay.coerceIn(1, 31), yearlyDateSet = storedYearlyDateSet, repeatUntil = repeatUntil, snoozeMinutes = reminder?.snoozeMinutes ?: prefs.getInt("snooze", 10), snoozedUntil = reminder?.snoozedUntil, snoozeCount = reminder?.snoozeCount ?: 0, createdAt = reminder?.createdAt ?: nowMillis, updatedAt = nowMillis, occurrenceCount = reminder?.occurrenceCount ?: 0, active = reminder?.active ?: true, completed = reminder?.completed ?: false, completedAt = reminder?.completedAt, completedOccurrenceCount = reminder?.completedOccurrenceCount ?: 0, dismissed = reminder?.dismissed ?: false))
-        }
+            val entity = ReminderEntityFactory.build(
+                draft = ReminderEntityDraft(
+                    title = title,
+                    description = description,
+                    scheduledAt = millis,
+                    timezone = ZoneId.systemDefault().id,
+                    dueAt = dueMillis,
+                    alarmType = alarmType,
+                    notificationEnabled = alarmType != "NONE" &&
+                        prefs.getBoolean("notifications_enabled", true),
+                    soundEnabled = sound,
+                    vibrationEnabled = vibration,
+                    ringtoneUri = ringtoneUri,
+                    priority = priority,
+                    recurrenceType = storedRecurrence,
+                    interval = savedInterval,
+                    weekdays = storedWeekdays,
+                    monthlyDay = monthlyDay.coerceIn(1, 31),
+                    monthlyDaySet = storedMonthlyDaySet,
+                    yearlyMonth = yearlyMonth.coerceIn(1, 12),
+                    yearlyDay = yearlyDay.coerceIn(1, 31),
+                    yearlyDateSet = storedYearlyDateSet,
+                    repeatUntil = repeatUntil,
+                    snoozeMinutes = reminder?.snoozeMinutes ?: prefs.getInt("snooze", 10)
+                ),
+                existing = reminder,
+                existingReminders = existingReminders,
+                nowMillis = nowMillis
+            )
+            onSave(entity)
                 }, Modifier.weight(1f).height(44.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text("Save") }
             }
         }
