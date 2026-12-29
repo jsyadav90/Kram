@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -431,7 +432,6 @@ fun AppContent(vm: ReminderViewModel? = null) {
     var deleteTarget by remember { mutableStateOf<ReminderDeleteRequest?>(null) }
     var reactivateTarget by remember { mutableStateOf<ReminderEntity?>(null) }
     var homeFilter by remember { mutableStateOf("All") }
-    var homeSearchOpen by remember { mutableStateOf(false) }
     var homeSearchQuery by remember { mutableStateOf("") }
     var editorDate by remember { mutableStateOf<LocalDate?>(null) }
     var detailsTarget by remember { mutableStateOf<ReminderOpenRequest?>(null) }
@@ -508,13 +508,12 @@ fun AppContent(vm: ReminderViewModel? = null) {
         }
     }
 
-    fun closeHomeSearch() {
-        homeSearchOpen = false
+    fun clearHomeSearch() {
         homeSearchQuery = ""
     }
 
     fun navigateTo(next: String) {
-        if (next != "Home") closeHomeSearch()
+        if (next != "Home") clearHomeSearch()
         if (next != destination) {
             destinationHistory.add(destination)
             destination = next
@@ -536,11 +535,10 @@ fun AppContent(vm: ReminderViewModel? = null) {
         )
     }
 
-    BackHandler(enabled = destination != "Home" || showEditor || detailsTarget != null || settingsCategory != null || homeSearchOpen) {
+    BackHandler(enabled = destination != "Home" || showEditor || detailsTarget != null || settingsCategory != null) {
         if (detailsTarget != null) detailsTarget = null
         else if (destination == "AddReminder") closeEditor()
         else if (destination == "Settings" && settingsCategory != null) settingsCategory = null
-        else if (homeSearchOpen) closeHomeSearch()
         else if (destinationHistory.isNotEmpty()) destination = destinationHistory.removeAt(destinationHistory.lastIndex)
         else destination = "Home"
     }
@@ -553,9 +551,21 @@ fun AppContent(vm: ReminderViewModel? = null) {
             } else when (destination) {
                 "AddReminder" -> Unit
                 "Home" -> HomeTopBar(
-                    onSettings = { navigateTo("Settings") },
-                    onToggleTheme = ::toggleDarkMode
+                    onToggleTheme = ::toggleDarkMode,
+                    query = homeSearchQuery,
+                    onQueryChange = { homeSearchQuery = it }
                 )
+                "Calendar" -> Column(
+                    Modifier.fillMaxWidth()
+                        .background(ThemeManager.palette().background)
+                        .statusBarsPadding()
+                ) {
+                    MyTickBrandHeader(
+                        onToggleTheme = ::toggleDarkMode,
+                        title = "Calendar",
+                        subtitle = null
+                    )
+                }
                 else -> TopAppBar(
                     title = {
                         Text(
@@ -578,11 +588,6 @@ fun AppContent(vm: ReminderViewModel? = null) {
                         }
                     },
                     actions = {
-                        if (destination != "Settings") {
-                            IconButton(onClick = { navigateTo("Settings") }) {
-                                Icon(Icons.Default.Settings, contentDescription = "Settings")
-                            }
-                        }
                         IconButton(onClick = ::toggleDarkMode) {
                             Icon(
                                 if (AppPreferencesState.darkMode.value) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -602,43 +607,29 @@ fun AppContent(vm: ReminderViewModel? = null) {
                         settingsCategory == "Notification settings" ||
                         settingsCategory == "Data & storage" ||
                         settingsCategory == "Security & Privacy" ||
-                        settingsCategory == "Appearance / Theme" ||
                         settingsCategory == "About"))
             ) {
-                Column {
-                    if (destination == "Home" && homeSearchOpen) {
-                        HomeSearchBar(
-                            query = homeSearchQuery,
-                            onQueryChange = { homeSearchQuery = it },
-                            onClose = ::closeHomeSearch
-                        )
+                AppBottomBar(
+                    destination = destination,
+                    selectedFilter = homeFilter,
+                    onHome = { navigateTo("Home") },
+                    onCalendar = { navigateTo("Calendar") },
+                    onSettings = {
+                        settingsCategory = null
+                        navigateTo("Settings")
+                    },
+                    onFilter = { filter ->
+                        if (destination != "Home") navigateTo("Home")
+                        homeFilter = filter
+                    },
+                    onAdd = {
+                        homeFilter = "All"
+                        editReminder = null
+                        editorDate = null
+                        showEditor = true
+                        navigateTo("AddReminder")
                     }
-                    AppBottomBar(
-                        destination = destination,
-                        selectedFilter = homeFilter,
-                        searchActive = destination == "Home" && homeSearchOpen,
-                        onHome = {
-                            closeHomeSearch()
-                            navigateTo("Home")
-                        },
-                        onCalendar = { navigateTo("Calendar") },
-                        onSearch = {
-                            if (destination != "Home") navigateTo("Home")
-                            homeSearchOpen = true
-                        },
-                        onFilter = { filter ->
-                            if (destination != "Home") navigateTo("Home")
-                            homeFilter = filter
-                        },
-                        onAdd = {
-                            homeFilter = "All"
-                            editReminder = null
-                            editorDate = null
-                            showEditor = true
-                            navigateTo("AddReminder")
-                        }
-                    )
-                }
+                )
             }
         },
     ) { padding ->
@@ -656,7 +647,7 @@ fun AppContent(vm: ReminderViewModel? = null) {
                     "Home" -> HomeScreen(
                         reminders = reminderList,
                         selectedFilter = homeFilter,
-                        searchQuery = homeSearchQuery.takeIf { homeSearchOpen }.orEmpty(),
+                        searchQuery = homeSearchQuery,
                         onEdit = { detailsTarget = ReminderOpenRequest(it, it.scheduledAt) }
                     )
                     "Calendar" -> CalendarScreen(reminderList, onEdit = { reminder, occurrence -> detailsTarget = ReminderOpenRequest(reminder, occurrence) }, onAdd = { date -> editReminder = null; editorDate = date; showEditor = true; navigateTo("AddReminder") })
@@ -713,32 +704,72 @@ fun AppContent(vm: ReminderViewModel? = null) {
 }
 
 @Composable
-private fun HomeTopBar(onSettings: () -> Unit, onToggleTheme: () -> Unit) {
-    val accent = ThemeManager.palette().primary
-    Surface(color = appElevatedSurfaceColor()) {
-        Box(
-            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
+private fun HomeTopBar(
+    onToggleTheme: () -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(ThemeManager.palette().background)
+            .statusBarsPadding()
+    ) {
+        MyTickBrandHeader(
+            onToggleTheme = onToggleTheme,
+            title = stringResource(R.string.app_name),
+            subtitle = "Your smart reminder app"
+        )
+        HomeSearchBar(query = query, onQueryChange = onQueryChange)
+    }
+}
+
+@Composable
+private fun MyTickBrandHeader(
+    onToggleTheme: () -> Unit,
+    title: String = "MyTick",
+    subtitle: String? = "Your smart reminder app",
+    leadingIcon: ImageVector = Icons.Default.CalendarMonth
+) {
+    val palette = ThemeManager.palette()
+    Row(
+        Modifier.fillMaxWidth()
+            .height(62.dp)
+            .background(Brush.horizontalGradient(listOf(palette.headerStart, palette.headerMiddle, palette.headerEnd)))
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            leadingIcon,
+            contentDescription = null,
+            tint = palette.primary,
+            modifier = Modifier.size(34.dp)
+        )
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(
-                stringResource(R.string.app_name),
-                color = accent,
-                style = MaterialTheme.typography.headlineSmall,
-                fontFamily = FontFamily.Cursive,
+                title,
+                color = palette.textPrimary,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Bold
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = "Settings")
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onToggleTheme) {
-                    Icon(
-                        if (AppPreferencesState.darkMode.value) Icons.Default.LightMode else Icons.Default.DarkMode,
-                        contentDescription = if (AppPreferencesState.darkMode.value) "Switch to light theme" else "Switch to dark theme"
-                    )
-                }
+            subtitle?.let {
+                Text(
+                    it,
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
+        }
+        IconButton(
+            onClick = onToggleTheme,
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.primary)
+        ) {
+            Icon(
+                if (AppPreferencesState.darkMode.value) Icons.Default.LightMode else Icons.Default.DarkMode,
+                contentDescription = if (AppPreferencesState.darkMode.value) "Switch to light theme" else "Switch to dark theme",
+                tint = palette.onPrimary,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }
@@ -746,87 +777,162 @@ private fun HomeTopBar(onSettings: () -> Unit, onToggleTheme: () -> Unit) {
 @Composable
 private fun AppBottomBar(
     destination: String,
+    selectedFilter: String,
     onCalendar: () -> Unit,
     onHome: () -> Unit,
-    onSearch: () -> Unit,
-    searchActive: Boolean,
-    selectedFilter: String,
+    onSettings: () -> Unit,
     onFilter: (String) -> Unit,
     onAdd: () -> Unit
 ) {
     var filterMenuExpanded by remember { mutableStateOf(false) }
-    val accent = ThemeManager.palette().navigationSelected
-    Surface(color = appElevatedSurfaceColor(), shadowElevation = 4.dp) {
+    val palette = ThemeManager.palette()
+    Surface(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .padding(top = 4.dp)
+            .navigationBarsPadding(),
+        color = palette.surface,
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 5.dp,
+        border = BorderStroke(1.dp, palette.divider)
+    ) {
         Row(
-            Modifier.fillMaxWidth().height(76.dp).navigationBarsPadding().padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onHome) {
-                Icon(
-                    Icons.Default.Home,
-                    contentDescription = "Home",
-                    tint = if (destination == "Home") accent else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            BottomNavigationItem(
+                label = "Home",
+                icon = Icons.Default.Home,
+                selected = destination == "Home",
+                onClick = onHome,
+                modifier = Modifier.weight(1f)
+            )
+            BottomNavigationItem(
+                label = "Calendar",
+                icon = Icons.Default.CalendarMonth,
+                selected = destination == "Calendar",
+                onClick = onCalendar,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                Modifier.padding(horizontal = 4.dp)
+                    .size(52.dp)
+                    .shadow(4.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(palette.primary)
+                    .clickable(onClick = onAdd),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Add reminder", tint = palette.onPrimary, modifier = Modifier.size(30.dp))
             }
-            IconButton(onClick = onCalendar) {
-                Icon(
-                    Icons.Default.CalendarMonth,
-                    contentDescription = "Calendar",
-                    tint = if (destination == "Calendar") accent else MaterialTheme.colorScheme.onSurfaceVariant
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                BottomNavigationItem(
+                    label = "Filter",
+                    icon = Icons.Default.FilterList,
+                    selected = selectedFilter != "All",
+                    onClick = { filterMenuExpanded = true },
+                    modifier = Modifier.fillMaxWidth()
                 )
-            }
-            IconButton(onClick = onSearch) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = if (searchActive) accent else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (destination != "Settings") {
-                Box {
-                    IconButton(onClick = { filterMenuExpanded = true }) {
-                        Icon(
-                            Icons.Default.FilterList,
-                            contentDescription = "Reminder filters: $selectedFilter",
-                            tint = if (selectedFilter == "All") MaterialTheme.colorScheme.onSurfaceVariant else accent
+                ThemedDropdownMenu(
+                    expanded = filterMenuExpanded,
+                    onDismissRequest = { filterMenuExpanded = false },
+                    modifier = Modifier.widthIn(min = 210.dp, max = 240.dp).heightIn(max = 340.dp)
+                ) {
+                    Text(
+                        "Filter reminders",
+                        Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    StyledDropdownDivider()
+                    reminderFilterOptions.forEach { option ->
+                        StyledDropdownMenuItem(
+                            label = option,
+                            selected = selectedFilter == option,
+                            onClick = {
+                                onFilter(option)
+                                filterMenuExpanded = false
+                            }
                         )
-                    }
-                    ThemedDropdownMenu(
-                        expanded = filterMenuExpanded,
-                        onDismissRequest = { filterMenuExpanded = false },
-                        modifier = Modifier.widthIn(min = 210.dp, max = 240.dp).heightIn(max = 340.dp)
-                    ) {
-                        Text(
-                            "Filter reminders",
-                            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        StyledDropdownDivider()
-                        reminderFilterOptions.forEach { option ->
-                            StyledDropdownMenuItem(
-                                label = option,
-                                selected = selectedFilter == option,
-                                onClick = {
-                                    onFilter(option)
-                                    filterMenuExpanded = false
-                                }
-                            )
-                        }
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
-            Button(
-                onClick = onAdd,
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                shape = RoundedCornerShape(28.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("ADD")
+            BottomNavigationItem(
+                label = "Settings",
+                icon = Icons.Default.Settings,
+                selected = destination == "Settings",
+                onClick = onSettings,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomNavigationItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = ThemeManager.palette()
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp))
+            .background(if (selected) palette.selectedBackground else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (selected) palette.navigationSelected else palette.navigationUnselected,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            label,
+            color = if (selected) palette.navigationSelected else palette.navigationUnselected,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun HomeSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit
+) {
+    val palette = ThemeManager.palette()
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        color = palette.controlSurface,
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, palette.border.copy(alpha = 0.65f))
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text("Search reminders...", color = palette.textSecondary, fontSize = 13.sp)
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.textPrimary)
+                )
             }
         }
     }
@@ -1010,6 +1116,7 @@ private fun HomeReminderSection(
     emptyMessage: String? = null
 ) {
     val isOverdue = title == "Overdue"
+    val theme = ThemeManager.palette()
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Text(
             title,
@@ -1022,14 +1129,18 @@ private fun HomeReminderSection(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = ThemeManager.palette().card
+            color = theme.card
         ) {
             if (reminders.isEmpty()) {
                 EmptyState(emptyMessage ?: "No reminders")
             } else {
                 Column {
                     reminders.forEachIndexed { index, reminder ->
-                        HomeReminderRow(reminder, nowMillis) { onClick(reminder) }
+                        HomeReminderRow(
+                            reminder = reminder,
+                            nowMillis = nowMillis,
+                            rowBackground = if (index % 2 == 0) theme.card else theme.surfaceVariant
+                        ) { onClick(reminder) }
                         if (index < reminders.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 16.dp),
@@ -1045,12 +1156,19 @@ private fun HomeReminderSection(
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun HomeReminderRow(reminder: ReminderEntity, nowMillis: Long, onLongClick: () -> Unit) {
+private fun HomeReminderRow(
+    reminder: ReminderEntity,
+    nowMillis: Long,
+    rowBackground: Color,
+    onLongClick: () -> Unit
+) {
     Column(
-        Modifier.fillMaxWidth().combinedClickable(
-            onClick = {},
-            onLongClick = onLongClick
-        ),
+        Modifier.fillMaxWidth()
+            .background(rowBackground)
+            .combinedClickable(
+                onClick = {},
+                onLongClick = onLongClick
+            ),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         ReminderCardContent(
@@ -1712,37 +1830,6 @@ private fun ReminderDeleteDialog(
 }
 
 @Composable
-private fun HomeSearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onClose: () -> Unit
-) {
-    Surface(color = appElevatedSurfaceColor(), shadowElevation = 4.dp) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Search title or description") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = appElevatedSurfaceColor(),
-                    unfocusedContainerColor = appElevatedSurfaceColor()
-                )
-            )
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.Close, contentDescription = "Close search")
-            }
-        }
-    }
-}
-
-@Composable
 private fun MonthYearPickerButton(
     month: YearMonth,
     onMonthChange: (YearMonth) -> Unit,
@@ -2083,133 +2170,8 @@ fun CalendarScreen(reminders: List<ReminderEntity>, onEdit: (ReminderEntity, Lon
 }
 
 @Composable
-private fun AppearanceSettingsScreen(
-    dark: Boolean,
-    selectedThemeId: String,
-    appearanceMode: AppearanceMode,
-    onThemeSelected: (String) -> Unit,
-    onAppearanceSelected: (AppearanceMode) -> Unit,
-    onBack: () -> Unit
-) {
-    val palette = settingsPalette(dark)
-    val modes = listOf(
-        AppearanceMode.SYSTEM to ("System default" to "Follow your device appearance."),
-        AppearanceMode.LIGHT to ("Light" to "Use Emerald & Mint Light."),
-        AppearanceMode.DARK to ("Dark" to "Use Emerald & Mint Dark.")
-    )
-    Box(
-        Modifier.fillMaxSize().background(palette.background).padding(vertical = 6.dp)
-    ) {
-        SettingsScreenHeader(
-            title = "Appearance / Theme",
-            subtitle = "Choose how MyTick looks",
-            dark = dark,
-            onBack = onBack,
-            trailingIcon = Icons.Default.Palette
-        )
-        SettingsPageContent(
-            dark = dark,
-            modifier = Modifier.fillMaxWidth().padding(top = 76.dp)
-        ) {
-            Column(
-                Modifier.fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    "Appearance mode",
-                    color = palette.label,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                modes.forEach { (mode, content) ->
-                    val selected = appearanceMode == mode
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) ThemeManager.palette(dark).selectedBackground else palette.card)
-                            .border(
-                                1.dp,
-                                if (selected) ThemeManager.palette(dark).selectedBorder else palette.outline,
-                                RoundedCornerShape(14.dp)
-                            )
-                            .clickable { onAppearanceSelected(mode) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(content.first, color = palette.label, fontWeight = FontWeight.SemiBold)
-                            Text(content.second, color = palette.secondary, style = MaterialTheme.typography.bodySmall)
-                        }
-                        RadioButton(
-                            selected = selected,
-                            onClick = { onAppearanceSelected(mode) },
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = palette.primary,
-                                unselectedColor = palette.secondary
-                            )
-                        )
-                    }
-                }
-
-                Text(
-                    "Theme",
-                    color = palette.label,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                ThemeRegistry.themes.forEach { theme ->
-                    val selected = selectedThemeId == theme.id
-                    val preview = theme.palette(dark)
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(preview.surface)
-                            .border(
-                                1.dp,
-                                if (selected) preview.primary else preview.divider,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .clickable { onThemeSelected(theme.id) }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            theme.previewColors.forEach { swatch ->
-                                Box(
-                                    Modifier.size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch)
-                                        .border(1.dp, preview.border, CircleShape)
-                                )
-                            }
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(theme.displayName, color = preview.textPrimary, fontWeight = FontWeight.Bold)
-                            Text(theme.description, color = preview.textSecondary, style = MaterialTheme.typography.bodySmall)
-                        }
-                        RadioButton(
-                            selected = selected,
-                            onClick = { onThemeSelected(theme.id) },
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = preview.primary,
-                                unselectedColor = preview.textSecondary
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SettingsMenuScreen(
     dark: Boolean,
-    onBack: () -> Unit,
     onToggleTheme: () -> Unit,
     onSelectCategory: (String?) -> Unit
 ) {
@@ -2221,25 +2183,21 @@ private fun SettingsMenuScreen(
         "Notification settings" to Icons.Default.Notifications,
         "Data & storage" to Icons.Default.CloudOff,
         "Security & Privacy" to Icons.Default.Lock,
-        "Appearance / Theme" to Icons.Default.Palette,
         "About" to Icons.Default.Info
     )
     Box(
         Modifier.fillMaxSize()
             .background(palette.background)
-            .padding(vertical = 6.dp)
     ) {
-        SettingsScreenHeader(
+        MyTickBrandHeader(
+            onToggleTheme = onToggleTheme,
             title = "Settings",
             subtitle = "Personalize your reminder experience",
-            dark = dark,
-            onBack = onBack,
-            trailingIcon = if (dark) Icons.Default.LightMode else Icons.Default.DarkMode,
-            onTrailingIconClick = onToggleTheme
+            leadingIcon = Icons.Default.Settings
         )
         SettingsPageContent(
             dark = dark,
-            modifier = Modifier.fillMaxWidth().padding(top = 76.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 62.dp)
         ) {
             LazyColumn(
                 Modifier.fillMaxSize().padding(horizontal = 10.dp),
@@ -2296,7 +2254,6 @@ fun SettingsScreen(
 ) {
     val prefs = remember { context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE) }
     val dark = AppPreferencesState.darkMode.value
-    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     var twentyFour by remember { mutableStateOf(prefs.getBoolean("24h", false)) }
     var vibration by remember { mutableStateOf(prefs.getBoolean("vibration", true)) }
     var defaultSound by remember { mutableStateOf(prefs.getBoolean("default_sound", true)) }
@@ -2487,24 +2444,16 @@ fun SettingsScreen(
             onSetupCancelled = ::closeAppLockSettings,
             onMessage = { securityMessage = it }
         )
-    } else if (selectedCategory == "Appearance / Theme") {
-        AppearanceSettingsScreen(
-            dark = dark,
-            selectedThemeId = ThemeManager.themeId,
-            appearanceMode = ThemeManager.appearanceMode,
-            onThemeSelected = { ThemeManager.setTheme(context, it) },
-            onAppearanceSelected = {
-                ThemeManager.setAppearance(
-                    context,
-                    it,
-                    systemDark
-                )
-            },
-            onBack = { onSelectCategory(null) }
-        )
     } else if (selectedCategory == "General settings") {
         GeneralSettingsScreen(
             dark = dark,
+            selectedThemeName = ThemeRegistry.find(ThemeManager.themeId).displayName,
+            themeNames = ThemeRegistry.themes.map { it.displayName },
+            onThemeChange = { name ->
+                ThemeRegistry.themes.firstOrNull { it.displayName == name }?.let {
+                    ThemeManager.setTheme(context, it.id)
+                }
+            },
             onDarkChange = {
                 ThemeManager.setAppearance(
                     context,
@@ -2740,7 +2689,6 @@ fun SettingsScreen(
     } else {
         SettingsMenuScreen(
             dark = dark,
-            onBack = onBack,
             onToggleTheme = onToggleTheme,
             onSelectCategory = onSelectCategory
         )
@@ -2850,7 +2798,6 @@ private fun SecurityPrivacySettingsScreen(
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "Security & Privacy",
@@ -2952,7 +2899,6 @@ private fun AboutSettingsScreen(
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "About",
@@ -3116,7 +3062,6 @@ private fun SnoozeSettingsScreen(
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "Snooze Settings",
@@ -3314,7 +3259,6 @@ private fun AlarmSoundSettingsScreen(
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "Alarm & Sound",
@@ -3626,7 +3570,6 @@ private fun NotificationSettingsScreen(
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "Notification Settings",
@@ -3815,6 +3758,9 @@ private fun NotificationBehaviorOption(
 @Composable
 private fun GeneralSettingsScreen(
     dark: Boolean,
+    selectedThemeName: String,
+    themeNames: List<String>,
+    onThemeChange: (String) -> Unit,
     onDarkChange: (Boolean) -> Unit,
     twentyFour: Boolean,
     onTwentyFourChange: (Boolean) -> Unit,
@@ -3832,14 +3778,12 @@ private fun GeneralSettingsScreen(
     val background = palette.background
     val primaryGreen = palette.primary
     val labelColor = palette.label
-    val subtitleColor = palette.secondary
     val dividerColor = palette.divider
     val iconBackground = palette.iconBackground
 
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "General Setting",
@@ -3859,12 +3803,29 @@ private fun GeneralSettingsScreen(
                     .padding(start = 10.dp, end = 10.dp, top = 13.dp, bottom = 22.dp)
             ) {
                 SettingsPreferenceRow(
+                    icon = Icons.Default.Palette,
+                    label = "Theme",
+                    iconBackground = iconBackground,
+                    iconTint = primaryGreen,
+                    labelColor = labelColor,
+                    dividerColor = dividerColor,
+                    dark = dark
+                ) {
+                    GeneralPreferenceDropdown(
+                        selected = selectedThemeName,
+                        options = themeNames,
+                        dark = dark,
+                        onSelect = onThemeChange
+                    )
+                }
+                SettingsPreferenceRow(
                     icon = Icons.Default.DarkMode,
                     label = "Dark theme",
                     iconBackground = iconBackground,
                     iconTint = primaryGreen,
                     labelColor = labelColor,
-                    dividerColor = dividerColor
+                    dividerColor = dividerColor,
+                    dark = dark
                 ) {
                     Switch(
                         checked = dark,
@@ -4962,10 +4923,10 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
         ringtoneUri?.let { RingtoneManager.getRingtone(context, Uri.parse(it))?.getTitle(context) } ?: "System default alarm"
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -4997,13 +4958,10 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                     }
                 }
             }
-            Surface(
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = appElevatedSurfaceColor(),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item { EditorSection("", fullWidth = true) {
                 EditorFieldRow("Reminder Title *", Icons.Default.Edit) {
                     OutlinedTextField(title, { title = it.take(120); titleError = false; duplicateError = false }, Modifier.fillMaxWidth(), placeholder = { Text("Enter reminder title") }, isError = titleError || duplicateError, supportingText = if (titleError) { { Text("A title is required") } } else null, singleLine = true)
@@ -5420,11 +5378,14 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
                 }
             } }
             }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).navigationBarsPadding(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    modifier = Modifier.weight(1f).height(44.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                 ) { Text("Cancel") }
                 Button(onClick = {
@@ -5488,7 +5449,7 @@ fun AddEditReminderDialog(reminder: ReminderEntity?, initialDate: LocalDate? = n
             }?.skippedOccurrenceDates.orEmpty()
             onSave(ReminderEntity(id = id, title = title.trim(), description = description.trim(), scheduledAt = millis, timezone = ZoneId.systemDefault().id, dueAt = dueMillis, alarmType = alarmType, notificationEnabled = alarmType != "NONE" && prefs.getBoolean("notifications_enabled", true), soundEnabled = sound, vibrationEnabled = vibration, ringtoneUri = ringtoneUri, priority = priority, recurrenceType = storedRecurrence, interval = savedInterval, weekdays = storedWeekdays, skippedOccurrenceDates = skippedDates, monthlyDay = monthlyDay.coerceIn(1, 31), monthlyDaySet = storedMonthlyDaySet, yearlyMonth = yearlyMonth.coerceIn(1, 12), yearlyDay = yearlyDay.coerceIn(1, 31), yearlyDateSet = storedYearlyDateSet, repeatUntil = repeatUntil, snoozeMinutes = reminder?.snoozeMinutes ?: prefs.getInt("snooze", 10), snoozedUntil = reminder?.snoozedUntil, snoozeCount = reminder?.snoozeCount ?: 0, createdAt = reminder?.createdAt ?: nowMillis, updatedAt = nowMillis, occurrenceCount = reminder?.occurrenceCount ?: 0, active = reminder?.active ?: true, completed = reminder?.completed ?: false, completedAt = reminder?.completedAt, completedOccurrenceCount = reminder?.completedOccurrenceCount ?: 0, dismissed = reminder?.dismissed ?: false))
         }
-                }, Modifier.weight(1f).heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text("Save") }
+                }, Modifier.weight(1f).height(44.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text("Save") }
             }
         }
     }

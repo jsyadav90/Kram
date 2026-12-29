@@ -252,7 +252,6 @@ internal fun SettingsScreenHeader(
     Row(
         Modifier.fillMaxWidth()
             .height(96.dp)
-            .clip(RoundedCornerShape(26.dp))
             .background(Brush.linearGradient(listOf(theme.headerStart, theme.headerMiddle, theme.headerEnd)))
             .padding(start = 16.dp, end = 14.dp, top = 14.dp),
         verticalAlignment = Alignment.Top

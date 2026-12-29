@@ -215,10 +215,10 @@ object ThemeManager {
         val storedThemeId = preferences.getString(THEME_ID_KEY, null)
         themeId = ThemeRegistry.find(storedThemeId).id
         val storedMode = preferences.getString(APPEARANCE_MODE_KEY, null)
-        appearanceMode = if (storedMode == null) {
-            if (preferences.getBoolean("dark", false)) AppearanceMode.DARK else AppearanceMode.LIGHT
-        } else {
-            AppearanceMode.fromPreference(storedMode)
+        appearanceMode = when {
+            storedMode == null || storedMode == AppearanceMode.SYSTEM.preferenceValue ->
+                if (preferences.getBoolean("dark", false)) AppearanceMode.DARK else AppearanceMode.LIGHT
+            else -> AppearanceMode.fromPreference(storedMode)
         }
         isDark.value = resolveDark(appearanceMode, systemDark)
         preferences.edit()

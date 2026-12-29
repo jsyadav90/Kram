@@ -385,7 +385,6 @@ fun AppLockSettingsPage(
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "App Lock",

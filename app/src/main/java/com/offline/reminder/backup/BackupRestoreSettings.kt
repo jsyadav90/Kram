@@ -216,7 +216,6 @@ fun BackupRestoreSettings(
     Box(
         Modifier.fillMaxSize()
             .background(background)
-            .padding(vertical = 6.dp)
     ) {
         SettingsScreenHeader(
             title = "Data & Storage",
